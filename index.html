@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <!--
     If you are serving your web app in a path other than the root, change the
@@ -17,30 +17,63 @@
   <base href="/Sanhith_PDD_app/">
 
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; form-action 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com; object-src 'self' blob:; worker-src 'self' blob:; frame-src 'self' blob:; img-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:*; font-src 'self' data: https://fonts.gstatic.com;">
+  <meta name="theme-color" content="#641832">
+  <script src="startup.js"></script>
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="description" content="Oral lesion screening and case review for Saveetha Dental College clinicians.">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="flutter_application_1">
+  <meta name="apple-mobile-web-app-title" content="Saveetha Oral Sentry">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>flutter_application_1</title>
+  <title>Saveetha Oral Sentry</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    body { overflow-x: clip; margin: 0; background: #641832; }
+    html[data-theme="dark"] { color-scheme: dark; }
+    html[data-theme="dark"] body { background: #141217; }
+    html[data-theme="dark"] #startup {
+      background: radial-gradient(ellipse at 40% 30%, #422332, #141217);
+    }
+    #startup {
+      position: fixed; inset: 0; display: grid; place-content: center;
+      background: radial-gradient(ellipse at 40% 30%, #821f40, #521129);
+      color: #fff; font: 600 20px/1.3 system-ui, sans-serif;
+      text-align: center; pointer-events: none;
+    }
+    #startup span {
+      display: flex; justify-content: center; align-items: center;
+      height: 32px; margin-top: 22px; gap: 4px;
+    }
+    #startup i {
+      width: 5px; height: 30px; background: #f9d99f; border-radius: 6px;
+      animation: pulse 1.1s ease-in-out infinite;
+    }
+    #startup i:nth-child(2) { animation-delay: -.18s; }
+    #startup i:nth-child(3) { animation-delay: -.36s; }
+    #startup i:nth-child(4) { animation-delay: -.54s; }
+    #startup i:nth-child(5) { animation-delay: -.72s; }
+    @keyframes pulse { 0%,100% { transform: scaleY(.26) } 50% { transform: scaleY(1) } }
+    @media (prefers-reduced-motion: reduce) {
+      #startup i { animation-play-state: paused; }
+    }
+  </style>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
-
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
+  <div id="startup" role="status" aria-label="Opening Saveetha Oral Sentry">
+    Saveetha Oral Sentry
+    <span aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+  </div>
+  <noscript>Enable JavaScript to open Saveetha Oral Sentry.</noscript>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

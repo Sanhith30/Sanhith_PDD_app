@@ -1,11 +1,11 @@
 {
-    "name": "flutter_application_1",
-    "short_name": "flutter_application_1",
+    "name": "Saveetha Oral Sentry",
+    "short_name": "Oral Sentry",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#641832",
+    "theme_color": "#641832",
+    "description": "Oral lesion screening and case review for Saveetha Dental College clinicians.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
