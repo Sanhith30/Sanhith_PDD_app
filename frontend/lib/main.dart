@@ -18,6 +18,7 @@ import 'ai_result_screen.dart';
 import 'history_screen.dart';
 import 'case_detail_page.dart';
 import 'analytics_page.dart';
+import 'web/web_analytics_page.dart';
 import 'profile_page.dart';
 import 'settings_page.dart';
 import 'change_password_page.dart';
@@ -207,7 +208,7 @@ Route<dynamic> appRoute(
         '/history' => const HistoryScreen(),
         '/case_detail' =>
           kIsWeb ? const WebCaseDetailPage() : const CaseDetailPage(),
-        '/analytics' => const AnalyticsPage(),
+        '/analytics' => kIsWeb ? const WebAnalyticsPage() : const AnalyticsPage(),
         '/profile' => const ProfilePage(),
         '/settings' => const SettingsPage(),
         '/change_password' =>

@@ -1,6 +1,7 @@
 import '../assessment_panels.dart';
 import '../design.dart';
 import '../case_report.dart';
+import '../clinical_findings.dart';
 import '../db/session.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -112,17 +113,7 @@ class WebCaseDetailPage extends StatelessWidget {
           final List<dynamic> suggestions  = c['suggestions_json'] != null
               ? jsonDecode(c['suggestions_json'] as String) : [];
 
-          Map<String, dynamic> clinical = {};
-          try {
-            clinical = c['clinical_json'] != null && c['clinical_json'].toString().isNotEmpty
-                ? Map<String, dynamic>.from(jsonDecode(c['clinical_json'] as String))
-                : {};
-          } catch (_) {}
-
-          final Map<String, dynamic> demo    = Map<String, dynamic>.from(clinical['demographics']       ?? {});
-          final Map<String, dynamic> lesion  = Map<String, dynamic>.from(clinical['lesionHistory']      ?? {});
-          final Map<String, dynamic> exam    = Map<String, dynamic>.from(clinical['clinicalExam']       ?? {});
-          final Map<String, dynamic> assoc   = Map<String, dynamic>.from(clinical['associatedFindings'] ?? {});
+          final sections = clinicalSections(c['clinical_json']);
 
           Color riskColor, riskBg;
           IconData riskIcon;
@@ -196,6 +187,12 @@ class WebCaseDetailPage extends StatelessWidget {
                       const SizedBox(height: 20),
                       _buildScoreGauges(clinicalScore, visualScore, riskScore, riskColor),
                       const SizedBox(height: 20),
+                      if (patId.isNotEmpty && patId != 'Unknown') ...[
+                        const SectionLead('Clinical Risk Progression', icon: Icons.show_chart),
+                        const SizedBox(height: 12),
+                        PatientRiskTrend(patientId: patId),
+                        const SizedBox(height: 20),
+                      ],
                       if (imagePath.isNotEmpty) _buildImageCard(context, imagePath),
                     ],
                   ),
@@ -206,7 +203,7 @@ class WebCaseDetailPage extends StatelessWidget {
                   flex: 13,
                   child: Column(
                     children: [
-                      _buildClinicalDetailsCard(context, demo, lesion, exam, assoc),
+                      _buildClinicalDetailsCard(context, sections),
                       const SizedBox(height: 20),
                       _buildFactorsCard(context, explanations, riskColor),
                       const SizedBox(height: 20),
@@ -255,7 +252,7 @@ class WebCaseDetailPage extends StatelessWidget {
     );
   }
 
-  Widget _buildClinicalDetailsCard(BuildContext context, Map<String, dynamic> demo, Map<String, dynamic> lesion, Map<String, dynamic> exam, Map<String, dynamic> assoc) {
+  Widget _buildClinicalDetailsCard(BuildContext context, List<ClinicalSection> sections) {
     final palette = context.palette;
     return Container(
       padding: const EdgeInsets.all(20),
@@ -265,31 +262,12 @@ class WebCaseDetailPage extends StatelessWidget {
         children: [
           const SectionLead('Clinical Parameters & Findings', icon: Icons.fact_check_outlined),
           const SizedBox(height: 20),
-          _buildParamSection(context, 'A. Demographics & Habits', [
-            'Smoking status: ${demo['smokingStatus'] ?? "No"} (${demo['smokingDuration'] ?? 0} yrs)',
-            'Smokeless tobacco: ${demo['smokelessTobacco'] == true ? "Yes" : "No"}',
-            'Alcohol: ${demo['alcohol'] ?? "No"}',
-            'Diabetes: ${demo['diabetes'] == true ? "Yes" : "No"}',
-            'Immunocompromised: ${demo['immunocompromised'] == true ? "Yes" : "No"}',
-          ]),
-          Divider(height: 28, color: palette.line),
-          _buildParamSection(context, 'B. Lesion History', [
-            'Duration: ${lesion['duration'] ?? "N/A"}',
-            'Onset: ${lesion['onset'] ?? "N/A"}',
-            'Recurrence: ${lesion['recurrence'] ?? "N/A"}',
-            'Pain profile: ${lesion['pain'] ?? "N/A"}',
-            'Healing pattern: ${lesion['healingPattern'] ?? "N/A"}',
-          ]),
-          Divider(height: 28, color: palette.line),
-          _buildParamSection(context, 'C. Clinical Examination', [
-            'Anatomical site: ${exam['site'] ?? "N/A"}',
-            'Size: ${exam['size'] ?? 0} mm',
-            'Shape: ${exam['shape'] ?? "N/A"}',
-            'Margins: ${exam['margins'] ?? "N/A"}',
-            'Edge description: ${exam['edge'] ?? "N/A"}',
-            'Induration: ${exam['induration'] == true ? "Yes" : "No"}',
-            'Bleeding on palpation: ${exam['bleeding'] == true ? "Yes" : "No"}',
-          ]),
+          for (final section in sections) ...[
+            if (section != sections.first) Divider(height: 28, color: palette.line),
+            _buildParamSection(context, section.title, [
+              for (final field in section.fields.entries) '${field.key}: ${field.value}',
+            ]),
+          ],
         ],
       ),
     );
@@ -371,11 +349,17 @@ class WebCaseDetailPage extends StatelessWidget {
   }
 
   Widget _buildInfoText(BuildContext context, String label, String value) {
-    return Row(
-      children: [
-        Text('$label: ', style: TextStyle(color: context.palette.secondary, fontSize: 14, fontWeight: FontWeight.w500)),
-        Text(value, style: TextStyle(color: context.palette.ink, fontSize: 14, fontWeight: FontWeight.bold)),
-      ],
+    return Text.rich(
+      TextSpan(
+        text: '$label: ',
+        style: TextStyle(color: context.palette.secondary, fontSize: 14, fontWeight: FontWeight.w500),
+        children: [
+          TextSpan(
+            text: value,
+            style: TextStyle(color: context.palette.ink, fontWeight: FontWeight.bold),
+          ),
+        ],
+      ),
     );
   }
 }

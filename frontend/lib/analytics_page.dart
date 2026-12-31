@@ -1,4 +1,5 @@
 import 'design.dart';
+import 'case_report.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -10,10 +11,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'db/local_db.dart';
 import 'db/session.dart';
 
-// Analytics Page · Fully Upgraded Clinician Dashboard Suite (Phase 2)
+// Keep the data, controls, charts and report in one place. The web shell
+// supplies its own header so it can retain the registration editor.
+typedef AnalyticsHeader = Widget Function({
+  required String registration,
+  required ValueChanged<String> onRegistrationChanged,
+  required VoidCallback? onRefresh,
+  required Future<void> Function()? onExport,
+});
 
 class AnalyticsPage extends StatefulWidget {
-  const AnalyticsPage({super.key});
+  const AnalyticsPage({super.key, this.headerBuilder});
+
+  final AnalyticsHeader? headerBuilder;
+
   @override
   State<AnalyticsPage> createState() => _AnalyticsPageState();
 }
@@ -22,7 +33,10 @@ class _AnalyticsPageState extends State<AnalyticsPage>
     with SingleTickerProviderStateMixin {
 
   List<Map<String, dynamic>> _allCases = [];
+  List<Map<String, dynamic>> _activeCases = [];
+  List<Map<String, dynamic>> _beforeSiteFilter = [];
   bool _loading = true;
+  bool _loadFailed = false;
   int? _pingLatency;
 
   // Search & Filter State
@@ -65,22 +79,46 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   }
 
   Future<void> _loadData() async {
-    // 1. Fetch cases from local database/API
-    final raw = await LocalDb.instance.getCases(Session.instance.doctorId, completed: true);
-    
+    setState(() {
+      _loading = true;
+      _loadFailed = false;
+    });
+    final List<Map<String, dynamic>> raw;
+    try {
+      raw = await LocalDb.instance.getCases(
+        Session.instance.doctorId,
+        completed: true,
+        reportFailure: true,
+      );
+    } on FormatException {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadFailed = true;
+      });
+      return;
+    }
+
     // Deduplicate: Keep only the latest assessment for each patient
     final Map<String, Map<String, dynamic>> uniqueMap = {};
     for (var c in raw) {
       if (c['status'] != 'Completed' || c['risk_category'] == 'ERROR') continue;
       final pid = c['patient_id']?.toString() ?? 'unknown';
       if (!uniqueMap.containsKey(pid)) {
-        uniqueMap[pid] = c;
+        Map<String, dynamic> details = {};
+        try {
+          final decoded = jsonDecode(c['clinical_json']?.toString() ?? '{}');
+          if (decoded is Map<String, dynamic>) details = decoded;
+        } on FormatException {
+          // Older records can have incomplete clinical details.
+        }
+        uniqueMap[pid] = {...c, '_details': details};
       }
     }
     final cases = uniqueMap.values.toList();
 
     // 2. Measure API latency
-    final latency = await LocalDb.instance.pingServer();
+    final latency = LocalDb.instance.pingServer();
 
     // 3. Load registration/signature preferences
     final prefs = await SharedPreferences.getInstance();
@@ -102,17 +140,19 @@ class _AnalyticsPageState extends State<AnalyticsPage>
     }
 
     // 4. Load Saved Audits Log
-    final auditsJson = prefs.getString('pref_saved_audit_logs') ?? '[]';
+    final auditsJson = prefs.getString(_auditKey) ?? '[]';
     List<Map<String, dynamic>> savedAudits = [];
     try {
       final List<dynamic> decodedAudits = jsonDecode(auditsJson);
       savedAudits = decodedAudits.cast<Map<String, dynamic>>();
     } catch (_) {}
 
+    final ping = await latency;
     if (mounted) {
       setState(() {
         _allCases = cases;
-        _pingLatency = latency;
+        _applyFilters();
+        _pingLatency = ping;
         _licenseNo = license;
         _signaturePoints = sigPoints;
         _savedAudits = savedAudits;
@@ -121,23 +161,18 @@ class _AnalyticsPageState extends State<AnalyticsPage>
     }
   }
 
-  // Save generated PDF report metadata
-  Future<void> _saveAuditLogEntry() async {
+  String get _auditKey => 'pref_saved_audit_logs_${Session.instance.doctorId}';
+
+  Future<void> _saveAuditLogEntry(Map<String, dynamic> entry) async {
     final prefs = await SharedPreferences.getInstance();
-    final entry = {
-      'timestamp': DateTime.now().millisecondsSinceEpoch,
-      'range': _selectedRange,
-      'totalCases': _total,
-      'highCount': _riskCount('HIGH'),
-      'agreement': _agreementRate,
-    };
+    if (!mounted) return;
     _savedAudits.insert(0, entry);
     // Keep last 10 audits
     if (_savedAudits.length > 10) {
       _savedAudits = _savedAudits.sublist(0, 10);
     }
-    await prefs.setString('pref_saved_audit_logs', jsonEncode(_savedAudits));
-    setState(() {});
+    await prefs.setString(_auditKey, jsonEncode(_savedAudits));
+    if (mounted) setState(() {});
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -158,9 +193,21 @@ class _AnalyticsPageState extends State<AnalyticsPage>
     }).toList();
   }
 
-  List<Map<String, dynamic>> get _activeCases {
-    final rangeCases = _rangeFilteredCases;
-    return rangeCases.where((c) {
+  void _updateFilters(VoidCallback change) {
+    setState(() {
+      change();
+      _applyFilters();
+    });
+  }
+
+  String _site(Map<String, dynamic> record) {
+    final exam = record['_details']['clinicalExam'];
+    final value = exam is Map ? exam['site'] : null;
+    return (value ?? 'Unknown').toString().replaceAll('⚠️', '').trim();
+  }
+
+  void _applyFilters() {
+    _beforeSiteFilter = _rangeFilteredCases.where((c) {
       // 1. Risk Filter
       if (_selectedRiskFilter != null) {
         final cat = (c['risk_category'] ?? '').toString().toUpperCase();
@@ -175,12 +222,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
         if (!name.contains(query) && !id.contains(query)) return false;
       }
 
-      // 3. Clinical Data Parsed Filters
-      Map<String, dynamic> clinical = {};
-      try {
-        clinical = jsonDecode((c['clinical_json'] ?? '{}') as String);
-      } catch (_) {}
-
+      final clinical = c['_details'];
       final demo = clinical['demographics'] ?? {};
       final exam = clinical['clinicalExam'] ?? {};
 
@@ -206,19 +248,17 @@ class _AnalyticsPageState extends State<AnalyticsPage>
         if (!recommendation.contains('biopsy')) return false;
       }
 
-      // 4. Heatmap Anatomical Site Filter
-      if (_selectedAnatomicalSiteFilter != null) {
-        final site = (exam['site'] ?? 'Unknown').toString().replaceAll('⚠️', '').trim().toLowerCase();
-        if (site != _selectedAnatomicalSiteFilter!.toLowerCase()) return false;
-      }
-
       return true;
     }).toList();
+
+    final site = _selectedAnatomicalSiteFilter;
+    _activeCases = site == null
+        ? _beforeSiteFilter
+        : _beforeSiteFilter.where((c) => _site(c) == site).toList();
   }
 
-  // Summary stats (unaffected by risk/search filters to avoid lockups)
-  int get _total => _rangeFilteredCases.length;
-  int _riskCount(String r) => _rangeFilteredCases
+  int get _total => _activeCases.length;
+  int _riskCount(String r) => _activeCases
       .where((c) => (c['risk_category'] ?? '').toString().toUpperCase().contains(r))
       .length;
 
@@ -264,12 +304,8 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   Map<String, int> get _sites {
     final m = <String, int>{};
     for (final c in _activeCases) {
-      try {
-        final cd = jsonDecode((c['clinical_json'] ?? '{}') as String);
-        final s = (cd['clinicalExam']?['site'] ?? 'Unknown')
-            .toString().replaceAll('⚠️', '').trim();
-        m[s] = (m[s] ?? 0) + 1;
-      } catch (_) {}
+      final site = _site(c);
+      m[site] = (m[site] ?? 0) + 1;
     }
     return m;
   }
@@ -279,7 +315,8 @@ class _AnalyticsPageState extends State<AnalyticsPage>
     final m = {'<20': 0, '20-40': 0, '40-60': 0, '60+': 0};
     for (final c in _activeCases) {
       final ageVal = c['patient_age'];
-      final age = int.tryParse(ageVal?.toString() ?? '') ?? 0;
+      final age = int.tryParse(ageVal?.toString() ?? '');
+      if (age == null || age < 0) continue;
       if (age < 20) {
         m['<20'] = m['<20']! + 1;
       } else if (age <= 40) {
@@ -319,7 +356,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
     for (final c in _activeCases) {
       bool hasHabits = false;
       try {
-        final cd = jsonDecode((c['clinical_json'] ?? '{}') as String);
+        final cd = c['_details'];
         final demo = cd['demographics'] ?? {};
         final smoking = demo['smokingStatus'] ?? 'No';
         final smokeless = demo['smokelessTobacco'] == true || demo['smokelessTobacco'] == 'Yes';
@@ -382,15 +419,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
 
   // Action Analysis
   Map<String, int> get _actionsDistribution {
-    final m = {'Biopsy Referral': 0, 'Follow-up': 0, 'Routine Specialist': 0};
+    final m = {'Biopsy Referral': 0, 'Follow-up': 0, 'Other': 0};
     for (final c in _activeCases) {
       final recommendation = (c['biopsy_recommendation'] ?? '').toString().toLowerCase();
       if (recommendation.contains('biopsy')) {
         m['Biopsy Referral'] = m['Biopsy Referral']! + 1;
-      } else if (recommendation.contains('follow')) {
+      } else if (recommendation.contains('follow') || recommendation.contains('review')) {
         m['Follow-up'] = m['Follow-up']! + 1;
       } else {
-        m['Routine Specialist'] = m['Routine Specialist']! + 1;
+        m['Other'] = m['Other']! + 1;
       }
     }
     return m;
@@ -414,7 +451,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
 
     for (final c in highRiskCases) {
       try {
-        final cd = jsonDecode((c['clinical_json'] ?? '{}') as String);
+        final cd = c['_details'];
         final demo = cd['demographics'] ?? {};
         final exam = cd['clinicalExam'] ?? {};
         final assoc = cd['associatedFindings'] ?? {};
@@ -422,7 +459,8 @@ class _AnalyticsPageState extends State<AnalyticsPage>
         if (exam['induration'] == true || exam['induration'] == 'Yes') indurationCount++;
         if (exam['bleeding'] == true || exam['bleeding'] == 'Yes') bleedingCount++;
         if (assoc['lymphPalpable'] == true || assoc['lymphPalpable'] == 'Yes') lymphCount++;
-        if (demo['smokingStatus'] != 'No' && demo['smokingStatus'] != 'None') smokingCount++;
+        final smoking = demo['smokingStatus'] ?? 'No';
+        if (smoking != 'No' && smoking != 'None') smokingCount++;
         if (exam['margins']?.toString().toLowerCase().contains('irregular') ?? false) marginsCount++;
       } catch (_) {}
     }
@@ -442,7 +480,8 @@ class _AnalyticsPageState extends State<AnalyticsPage>
     final m = {'<80%': 0, '80-90%': 0, '90-95%': 0, '95-100%': 0};
     for (final c in _activeCases) {
       final confStr = (c['confidence'] ?? '').toString().replaceAll('%', '').trim();
-      final conf = double.tryParse(confStr) ?? 0.0;
+      final conf = double.tryParse(confStr);
+      if (conf == null || !conf.isFinite || conf < 0 || conf > 100) continue;
       if (conf < 80.0) {
         m['<80%'] = m['<80%']! + 1;
       } else if (conf < 90.0) {
@@ -462,24 +501,54 @@ class _AnalyticsPageState extends State<AnalyticsPage>
 
   @override
   Widget build(BuildContext context) {
+    final header = widget.headerBuilder;
+    final inset = header != null && MediaQuery.sizeOf(context).width >= 720 ? 32.0 : 16.0;
     return Scaffold(
       backgroundColor: context.palette.paper,
       body: FadeTransition(
         opacity: _fade,
         child: CustomScrollView(
           slivers: [
-            _appBar(),
+            if (header == null)
+              _appBar()
+            else
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(inset, inset, inset, 4),
+                  child: header(
+                    registration: _licenseNo,
+                    onRegistrationChanged: (value) => setState(() => _licenseNo = value),
+                    onRefresh: _loading ? null : _loadData,
+                    onExport: _canExport ? _exportPdfReport : null,
+                  ),
+                ),
+              ),
             if (_loading)
               SliverFillRemaining(
                 child: Center(
                   child: EqualizerBars(color: context.palette.brand, semanticsLabel: 'Loading analytics'),
                 ),
               )
+            else if (_loadFailed)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Text('Could not load completed cases.'),
+                    TextButton.icon(
+                      icon: const Icon(Icons.refresh),
+                      onPressed: _loadData,
+                      label: const Text('Try again'),
+                    ),
+                  ],
+                ),
+              )
             else if (_allCases.isEmpty)
-              SliverFillRemaining(child: _empty())
+              SliverFillRemaining(hasScrollBody: false, child: _empty())
             else
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+                padding: EdgeInsets.fromLTRB(inset, 16, inset, 88),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
                     _searchAndFilters(),
@@ -493,35 +562,39 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                     else ...[
                       _agreementAndSyncSection(),
                       const SizedBox(height: 16),
-                      _interactiveAnatomicalHeatmap(),
-                      const SizedBox(height: 16),
-                      ClinicalColumns(children: [
-                        Expanded(child: _interactivePieCard()),
-                        const SizedBox(width: 18),
-                        Expanded(child: _interactiveBarCard()),
-                      ]),
-                      const SizedBox(height: 16),
-                      ClinicalColumns(children: [
-                        Expanded(child: _regressionCard()),
+                      ClinicalColumns(minWidth: 800, children: [
+                        Expanded(child: _interactiveAnatomicalHeatmap()),
                         const SizedBox(width: 18),
                         Expanded(child: _demographicsCard()),
                       ]),
                       const SizedBox(height: 16),
-                      ClinicalColumns(children: [
+                      ClinicalColumns(minWidth: 800, children: [
+                        Expanded(child: _interactivePieCard()),
+                        const SizedBox(width: 18),
+                        Expanded(child: _interactiveBarCard()),
+                      ]),
+                      if (_regressionTrend.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        _regressionCard(),
+                      ],
+                      const SizedBox(height: 16),
+                      ClinicalColumns(minWidth: 800, children: [
                         Expanded(child: _riskFactorWeightageCard()),
                         const SizedBox(width: 18),
                         Expanded(child: _confidenceHistogramCard()),
                       ]),
                       const SizedBox(height: 16),
-                      ClinicalColumns(children: [
+                      ClinicalColumns(minWidth: 800, children: [
                         Expanded(child: _habitCorrelationCard()),
                         const SizedBox(width: 18),
                         Expanded(child: _topSites()),
                       ]),
                       const SizedBox(height: 16),
-                      _actionsCard(),
-                      const SizedBox(height: 16),
-                      _savedAuditsTimelineLog(),
+                      ClinicalColumns(minWidth: 800, children: [
+                        Expanded(child: _actionsCard()),
+                        const SizedBox(width: 18),
+                        Expanded(child: _savedAuditsTimelineLog()),
+                      ]),
                     ],
                   ]),
                 ),
@@ -531,6 +604,8 @@ class _AnalyticsPageState extends State<AnalyticsPage>
       ),
     );
   }
+
+  bool get _canExport => !_loading && !_loadFailed && _activeCases.isNotEmpty;
 
   SliverAppBar _appBar() {
     return SliverAppBar(
@@ -549,14 +624,16 @@ class _AnalyticsPageState extends State<AnalyticsPage>
         style: TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w700),
       ),
       actions: [
-        if (!_loading && _allCases.isNotEmpty)
+        IconButton(
+          tooltip: 'Refresh analytics',
+          icon: const Icon(Icons.refresh, color: Colors.white),
+          onPressed: _loading ? null : _loadData,
+        ),
+        if (_canExport)
           ReportAction(
             label: 'Export PDF Report', iconOnly: true, foreground: Colors.white,
             icon: Icons.print_rounded,
-            onPressed: () async {
-              await _exportPdfReport();
-              await _saveAuditLogEntry();
-            },
+            onPressed: _exportPdfReport,
           ),
       ],
       flexibleSpace: DecoratedBox(decoration: context.palette.cover),
@@ -625,7 +702,8 @@ class _AnalyticsPageState extends State<AnalyticsPage>
             const SizedBox(height: 20),
             ElevatedButton.icon(
               onPressed: () {
-                setState(() {
+                _updateFilters(() {
+                  _selectedRange = 'ALL';
                   _searchCtrl.clear();
                   _searchQuery = '';
                   _filterInduration = false;
@@ -677,7 +755,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
             child: TextField(
               controller: _searchCtrl,
               onChanged: (val) {
-                setState(() {
+                _updateFilters(() {
                   _searchQuery = val.trim();
                 });
               },
@@ -693,10 +771,10 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           ),
           const SizedBox(height: 12),
           Wrap(spacing:8, runSpacing:4, children: [
-                _filterChip("Indurated", _filterInduration, (val) => setState(() => _filterInduration = val)),
-                _filterChip("Bleeding", _filterBleeding, (val) => setState(() => _filterBleeding = val)),
-                _filterChip("Tobacco Habit", _filterTobacco, (val) => setState(() => _filterTobacco = val)),
-                _filterChip("Biopsy Referral", _filterBiopsy, (val) => setState(() => _filterBiopsy = val)),
+                _filterChip("Indurated", _filterInduration, (val) => _updateFilters(() => _filterInduration = val)),
+                _filterChip("Bleeding", _filterBleeding, (val) => _updateFilters(() => _filterBleeding = val)),
+                _filterChip("Tobacco Habit", _filterTobacco, (val) => _updateFilters(() => _filterTobacco = val)),
+                _filterChip("Biopsy Referral", _filterBiopsy, (val) => _updateFilters(() => _filterBiopsy = val)),
               ]),
         ],
       ),
@@ -727,8 +805,10 @@ class _AnalyticsPageState extends State<AnalyticsPage>
       width: double.infinity,
       decoration: palette.panel,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
         children: [
           Text(
             "TIME FILTER",
@@ -743,7 +823,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
             ],
             selected: {_selectedRange},
             onSelectionChanged: (Set<String> sel) {
-              setState(() {
+              _updateFilters(() {
                 _selectedRange = sel.first;
               });
             },
@@ -784,7 +864,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                   ),
                 ),
                 GestureDetector(
-                  onTap: () => setState(() {
+                  onTap: () => _updateFilters(() {
                     _selectedRiskFilter = null;
                     _selectedAnatomicalSiteFilter = null;
                   }),
@@ -827,7 +907,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
         borderRadius: const BorderRadius.all(Radius.circular(17)),
         child: InkWell(
           borderRadius: const BorderRadius.all(Radius.circular(17)),
-          onTap: filter == null ? null : () => setState(() => _selectedRiskFilter = active ? null : filter),
+          onTap: filter == null ? null : () => _updateFilters(() => _selectedRiskFilter = active ? null : filter),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 15,horizontal: 14),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -948,25 +1028,16 @@ class _AnalyticsPageState extends State<AnalyticsPage>
 
   Widget _interactiveAnatomicalHeatmap() {
     final palette = context.palette;
-    // Standard list of anatomical sites
-    final sitesList = ['Buccal Mucosa', 'Tongue', 'Labial Mucosa', 'Floor of Mouth', 'Hard Palate', 'Gingiva'];
-    
-    // Compute frequencies of these sites in the range-filtered cases
-    final Map<String, int> frequencies = {};
-    for (final site in sitesList) {
-      frequencies[site] = 0;
-    }
-    for (final c in _rangeFilteredCases) {
-      try {
-        final cd = jsonDecode((c['clinical_json'] ?? '{}') as String);
-        final site = (cd['clinicalExam']?['site'] ?? 'Unknown').toString().replaceAll('⚠️', '').trim().toLowerCase();
-        for (final s in sitesList) {
-          if (site == s.toLowerCase()) {
-            frequencies[s] = frequencies[s]! + 1;
-            break;
-          }
-        }
-      } catch (_) {}
+    // Use the recorded site names so lateral and ventral tongue remain distinct.
+    final frequencies = <String, int>{
+      for (final name in const [
+        'Tongue (Lateral)', 'Tongue (Ventral)', 'Floor of Mouth',
+        'Buccal Mucosa', 'Palate', 'Gingiva', 'Lip',
+      ]) name: 0,
+    };
+    for (final c in _beforeSiteFilter) {
+      final site = _site(c);
+      frequencies[site] = (frequencies[site] ?? 0) + 1;
     }
 
     return _card(
@@ -976,93 +1047,100 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text("ORAL ANATOMICAL HEATMAP", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
-                  SizedBox(height: 2),
-                  Text("Tap a region to filter all caseload metrics", style: TextStyle(color: palette.secondary, fontSize: 12)),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("ORAL ANATOMICAL HEATMAP", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 2),
+                    Text("Tap a region to filter all caseload metrics", style: TextStyle(color: palette.secondary, fontSize: 12)),
+                  ],
+                ),
               ),
               Icon(Icons.adjust_rounded, color: palette.brand, size: 20),
             ],
           ),
           const Divider(height: 20),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: sitesList.length,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              crossAxisSpacing: 8,
-              mainAxisSpacing: 8,
-              childAspectRatio: 1.4,
-            ),
-            itemBuilder: (context, index) {
-              final site = sitesList[index];
-              final count = frequencies[site] ?? 0;
-              final isFiltered = _selectedAnatomicalSiteFilter == site;
-
-              Color cellColor = palette.paper;
-              Color borderCol = palette.line;
-              Color txtColor = palette.ink;
-
-              if (isFiltered) {
-                cellColor = palette.action;
-                borderCol = palette.gold;
-                txtColor = Colors.white;
-              } else if (count >= 3) {
-                cellColor = palette.brand.withAlpha((255 * 0.12).round());
-                borderCol = palette.brand;
-                txtColor = palette.brand;
-              } else if (count > 0) {
-                cellColor = palette.gold.withAlpha((255 * 0.15).round());
-                borderCol = palette.gold;
-                txtColor = palette.ink;
-              }
-
-              return GestureDetector(
-                onTap: () {
-                  setState(() {
-                    _selectedAnatomicalSiteFilter = isFiltered ? null : site;
-                  });
-                },
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: cellColor,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: borderCol, width: isFiltered ? 2.0 : 1.0),
-                  ),
-                  alignment: Alignment.center,
-                  padding: const EdgeInsets.all(6),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        site,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: txtColor,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        "$count Cases",
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: isFiltered ? palette.gold : palette.secondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+          LayoutBuilder(
+            builder: (context, bounds) {
+              final minWidth = MediaQuery.textScalerOf(context).scale(110);
+              final columns = ((bounds.maxWidth + 8) / (minWidth + 8)).floor().clamp(1, 4);
+              final width = (bounds.maxWidth - 8 * (columns - 1)) / columns;
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final entry in frequencies.entries)
+                    SizedBox(width: width, child: _siteTile(entry.key, entry.value)),
+                ],
               );
             },
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _siteTile(String site, int count) {
+    final palette = context.palette;
+    final isFiltered = _selectedAnatomicalSiteFilter == site;
+
+    Color cellColor = palette.paper;
+    Color borderCol = palette.line;
+    Color txtColor = palette.ink;
+
+    if (isFiltered) {
+      cellColor = palette.action;
+      borderCol = palette.gold;
+      txtColor = Colors.white;
+    } else if (count >= 3) {
+      cellColor = palette.brand.withAlpha((255 * 0.12).round());
+      borderCol = palette.brand;
+      txtColor = palette.brand;
+    } else if (count > 0) {
+      cellColor = palette.gold.withAlpha((255 * 0.15).round());
+      borderCol = palette.gold;
+      txtColor = palette.ink;
+    }
+
+    return InkWell(
+      onTap: () {
+        _updateFilters(() {
+          _selectedAnatomicalSiteFilter = isFiltered ? null : site;
+        });
+      },
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 82),
+        decoration: BoxDecoration(
+          color: cellColor,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: borderCol, width: isFiltered ? 2.0 : 1.0),
+        ),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(6),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              site,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: txtColor,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              count == 1 ? '1 case' : '$count cases',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: isFiltered ? palette.gold : palette.secondary,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1072,7 +1150,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
     final h = _riskCount('HIGH');
     final m = _riskCount('INTERMEDIATE');
     final l = _riskCount('LOW');
-    final t = (h + m + l).clamp(1, 99999);
+    final t = math.max(1, h + m + l);
 
     return _card(
       child: Column(
@@ -1081,36 +1159,37 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text("DIAGNOSTIC RISK DISTRIBUTION", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
-                  SizedBox(height: 2),
-                  Text("Visual classification profiles", style: TextStyle(color: palette.secondary, fontSize: 12)),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("DIAGNOSTIC RISK DISTRIBUTION", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 2),
+                    Text("Visual classification profiles", style: TextStyle(color: palette.secondary, fontSize: 12)),
+                  ],
+                ),
               ),
               Icon(Icons.pie_chart_outline_rounded, color: palette.brand, size: 20),
             ],
           ),
           const Divider(height: 24),
-          Row(
+          ClinicalColumns(
+            minWidth: 365,
+            alignment: CrossAxisAlignment.center,
             children: [
-              SizedBox(
+              Center(child: SizedBox(
                 width: 120,
                 height: 120,
                 child: PieChart(
                   PieChartData(
                     pieTouchData: PieTouchData(
                       touchCallback: (FlTouchEvent event, pieTouchResponse) {
-                        setState(() {
-                          if (!event.isInterestedForInteractions ||
-                              pieTouchResponse == null ||
-                              pieTouchResponse.touchedSection == null) {
-                            _touchedPieIndex = -1;
-                            return;
-                          }
-                          _touchedPieIndex = pieTouchResponse.touchedSection!.touchedSectionIndex;
-                        });
+                        final index = event.isInterestedForInteractions
+                            ? pieTouchResponse?.touchedSection?.touchedSectionIndex ?? -1
+                            : -1;
+                        if (index != _touchedPieIndex) {
+                          setState(() => _touchedPieIndex = index);
+                        }
                       },
                     ),
                     sectionsSpace: 4,
@@ -1140,7 +1219,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                     ],
                   ),
                 ),
-              ),
+              )),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
@@ -1185,13 +1264,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text("SCREENING RATE VOLUMES", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
-                  SizedBox(height: 2),
-                  Text("Assessments count over last 6 months", style: TextStyle(color: palette.secondary, fontSize: 12)),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("SCREENING RATE VOLUMES", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 2),
+                    Text("Assessments count over last 6 months", style: TextStyle(color: palette.secondary, fontSize: 12)),
+                  ],
+                ),
               ),
               Icon(Icons.bar_chart_rounded, color: palette.brand, size: 20),
             ],
@@ -1282,13 +1363,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text("CLINICAL RISK PROGRESSION", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
-                  SizedBox(height: 2),
-                  Text("Risk regression trend on patient follow-ups", style: TextStyle(color: palette.secondary, fontSize: 12)),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("CLINICAL RISK PROGRESSION", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 2),
+                    Text("Risk regression trend on patient follow-ups", style: TextStyle(color: palette.secondary, fontSize: 12)),
+                  ],
+                ),
               ),
               Icon(Icons.show_chart_rounded, color: palette.brand, size: 20),
             ],
@@ -1367,13 +1450,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text("PATIENT DEMOGRAPHICS", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
-                  SizedBox(height: 2),
-                  Text("Caseload age & gender distributions", style: TextStyle(color: palette.secondary, fontSize: 12)),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("PATIENT DEMOGRAPHICS", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 2),
+                    Text("Caseload age & gender distributions", style: TextStyle(color: palette.secondary, fontSize: 12)),
+                  ],
+                ),
               ),
               Icon(Icons.people_outline_rounded, color: palette.brand, size: 20),
             ],
@@ -1481,13 +1566,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text("CLINICAL FEATURE IMPORTANCE", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
-                  SizedBox(height: 2),
-                  Text("Presence frequency in high-risk cases", style: TextStyle(color: palette.secondary, fontSize: 12)),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("CLINICAL FEATURE IMPORTANCE", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 2),
+                    Text("Presence frequency in high-risk cases", style: TextStyle(color: palette.secondary, fontSize: 12)),
+                  ],
+                ),
               ),
               Icon(Icons.assessment_outlined, color: palette.brand, size: 20),
             ],
@@ -1551,13 +1638,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text("CLINICAL AGREEMENT DISTRIBUTION", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
-                  SizedBox(height: 2),
-                  Text("Screening counts grouped by model certainty", style: TextStyle(color: palette.secondary, fontSize: 12)),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("CLINICAL AGREEMENT DISTRIBUTION", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 2),
+                    Text("Screening counts grouped by model certainty", style: TextStyle(color: palette.secondary, fontSize: 12)),
+                  ],
+                ),
               ),
               Icon(Icons.analytics_outlined, color: palette.brand, size: 20),
             ],
@@ -1625,13 +1714,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text("HABIT RISK CORRELATION", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
-                  SizedBox(height: 2),
-                  Text("High vs Low/Int risk based on lifestyle habits", style: TextStyle(color: palette.secondary, fontSize: 12)),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("HABIT RISK CORRELATION", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 2),
+                    Text("High vs Low/Int risk based on lifestyle habits", style: TextStyle(color: palette.secondary, fontSize: 12)),
+                  ],
+                ),
               ),
               Icon(Icons.insights_rounded, color: palette.brand, size: 20),
             ],
@@ -1681,8 +1772,9 @@ class _AnalyticsPageState extends State<AnalyticsPage>
             ),
           ),
           const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          Wrap(
+            alignment: WrapAlignment.center,
+            runSpacing: 6,
             children: [
               _bulletIndicator(palette.high, 'High Risk'),
               const SizedBox(width: 20),
@@ -1696,6 +1788,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
 
   Widget _bulletIndicator(Color color, String label) {
     return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
         const SizedBox(width: 6),
@@ -1718,13 +1811,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text("ANATOMICAL FREQUENCIES", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
-                  SizedBox(height: 2),
-                  Text("Ulcer occurrences by anatomical site", style: TextStyle(color: palette.secondary, fontSize: 12)),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("ANATOMICAL FREQUENCIES", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 2),
+                    Text("Ulcer occurrences by anatomical site", style: TextStyle(color: palette.secondary, fontSize: 12)),
+                  ],
+                ),
               ),
               Icon(Icons.adjust_rounded, color: palette.brand, size: 20),
             ],
@@ -1776,13 +1871,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text("CLINICAL ACTIONS LOG", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
-                  SizedBox(height: 2),
-                  Text("Actions initiated following AI screenings", style: TextStyle(color: palette.secondary, fontSize: 12)),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("RECOMMENDATIONS", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 2),
+                    Text("Recorded recommendations by type", style: TextStyle(color: palette.secondary, fontSize: 12)),
+                  ],
+                ),
               ),
               Icon(Icons.assignment_turned_in_outlined, color: palette.brand, size: 20),
             ],
@@ -1792,7 +1889,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           const SizedBox(height: 10),
           _actionProgressRow('Follow-up Review', actions['Follow-up']!, total, palette.gold),
           const SizedBox(height: 10),
-          _actionProgressRow('Specialist Consult', actions['Routine Specialist']!, total, palette.low),
+          _actionProgressRow('Other / unspecified', actions['Other']!, total, palette.low),
         ],
       ),
     );
@@ -1833,13 +1930,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text("AUDIT EXPORTS REGISTRY", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
-                  SizedBox(height: 2),
-                  Text("Saved A4 clinical audit reports timeline", style: TextStyle(color: palette.secondary, fontSize: 12)),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("AUDIT EXPORTS REGISTRY", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 2),
+                    Text("Recent report exports on this device", style: TextStyle(color: palette.secondary, fontSize: 12)),
+                  ],
+                ),
               ),
               Icon(Icons.history_edu_rounded, color: palette.brand, size: 20),
             ],
@@ -2029,7 +2128,14 @@ class _AnalyticsPageState extends State<AnalyticsPage>
 
       final sitesList = _sites.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
 
-      final pdfDoc = pw.Document();
+      final entry = {
+        'timestamp': DateTime.now().millisecondsSinceEpoch,
+        'range': _selectedRange,
+        'totalCases': totalCasesCount,
+        'highCount': highCount,
+        'agreement': agreement,
+      };
+      final pdfDoc = await createCaseReport();
 
       pdfDoc.addPage(
         pw.Page(
@@ -2165,11 +2271,13 @@ class _AnalyticsPageState extends State<AnalyticsPage>
         ),
       );
 
-      await Printing.layoutPdf(
+      final printed = await Printing.layoutPdf(
         onLayout: (format) async => pdfDoc.save(),
         name: 'SDC_Clinical_Audit_${DateTime.now().millisecondsSinceEpoch}.pdf',
       );
+      if (printed && mounted) await _saveAuditLogEntry(entry);
     } catch (e) {
+      if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(content: Text('Failed to generate PDF Report: $e')),
       );

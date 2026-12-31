@@ -7,7 +7,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart'; // Added for kIsWeb
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:fl_chart/fl_chart.dart';
+import 'clinical_findings.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -85,19 +85,7 @@ class CaseDetailPage extends StatelessWidget {
     final List<dynamic> suggestions  = c['suggestions_json'] != null
         ? jsonDecode(c['suggestions_json'] as String) : [];
 
-    Map<String, dynamic> clinical = {};
-    try {
-      clinical = c['clinical_json'] != null &&
-              c['clinical_json'].toString().isNotEmpty
-          ? Map<String, dynamic>.from(
-              jsonDecode(c['clinical_json'] as String))
-          : {};
-    } catch (_) {}
-
-    final Map<String, dynamic> demo    = Map<String, dynamic>.from(clinical['demographics']       ?? {});
-    final Map<String, dynamic> lesion  = Map<String, dynamic>.from(clinical['lesionHistory']      ?? {});
-    final Map<String, dynamic> exam    = Map<String, dynamic>.from(clinical['clinicalExam']       ?? {});
-    final Map<String, dynamic> assoc   = Map<String, dynamic>.from(clinical['associatedFindings'] ?? {});
+    final sections = clinicalSections(c['clinical_json']);
 
     // Risk colours
     Color riskColor, riskBg;
@@ -139,10 +127,12 @@ class CaseDetailPage extends StatelessWidget {
             const SizedBox(height: 20),
 
             // ── Patient Trend (Clinical Progression) ──────────────────────
-            _sectionTitle(context, 'Clinical Risk Progression'),
-            const SizedBox(height: 12),
-            _trendCard(context, patId),
-            const SizedBox(height: 20),
+            if (patId.isNotEmpty && patId != 'Unknown') ...[
+              _sectionTitle(context, 'Clinical Risk Progression'),
+              const SizedBox(height: 12),
+              PatientRiskTrend(patientId: patId),
+              const SizedBox(height: 20),
+            ],
 
             // ── Lesion Image ──────────────────────────────────────────────
             _imageCard(context, imagePath),
@@ -164,65 +154,15 @@ class CaseDetailPage extends StatelessWidget {
               const SizedBox(height: 20),
             ],
 
-            // ── Section A · Demographics ──────────────────────────────────
-            _sectionTitle(context, 'A · Patient Demographics'),
-            const SizedBox(height: 10),
-            _clinicalCard(context, [
-              _row(context, 'Smoking Status',     demo['smokingStatus']    ?? 'N/A'),
-              if ((demo['smokingStatus'] ?? '') != 'No') ...[
-                _row(context, 'Smoking Duration', '${demo['smokingDuration'] ?? 'N/A'} yrs'),
-                _row(context, 'Frequency',        demo['smokingFrequency'] ?? 'N/A'),
-              ],
-              _row(context, 'Smokeless Tobacco',  _bool(demo['smokelessTobacco'])),
-              _row(context, 'Alcohol Use',        demo['alcohol']          ?? 'N/A'),
-              _row(context, 'Diabetes',           _bool(demo['diabetes'])),
-              _row(context, 'Immunocompromised',  _bool(demo['immunocompromised'])),
-              _row(context, 'Autoimmune',         _bool(demo['autoimmune'])),
-              _row(context, 'Steroids',           _bool(demo['steroids'])),
-              _row(context, 'Chemotherapy',       _bool(demo['chemotherapy'])),
-              _row(context, 'Immunosuppressants', _bool(demo['immunosuppressants'])),
-            ]),
-            const SizedBox(height: 16),
-
-            // ── Section B · Lesion History ────────────────────────────────
-            _sectionTitle(context, 'B · Lesion History'),
-            const SizedBox(height: 10),
-            _clinicalCard(context, [
-              _row(context, 'Duration',         lesion['duration']       ?? 'N/A'),
-              _row(context, 'Onset',            lesion['onset']          ?? 'N/A'),
-              _row(context, 'Recurrence',       lesion['recurrence']     ?? 'N/A'),
-              _row(context, 'Pain',             lesion['pain']           ?? 'N/A'),
-              _row(context, 'Healing Pattern',  lesion['healingPattern'] ?? 'N/A'),
-            ]),
-            const SizedBox(height: 16),
-
-            // ── Section C · Clinical Exam ─────────────────────────────────
-            _sectionTitle(context, 'C · Clinical Examination'),
-            const SizedBox(height: 10),
-            _clinicalCard(context, [
-              _row(context, 'Anatomical Site',  exam['site']?.toString().replaceAll('⚠️','').trim() ?? 'N/A'),
-              _row(context, 'Lesion Size',      '${exam['size'] ?? 0} mm'),
-              _row(context, 'Shape',            exam['shape']    ?? 'N/A'),
-              _row(context, 'Margins',          exam['margins']  ?? 'N/A'),
-              _row(context, 'Edge Type',        exam['edge']?.toString().replaceAll('(Risk ⚠️)','').trim() ?? 'N/A'),
-              _row(context, 'Induration',       _bool(exam['induration'])),
-              _row(context, 'Bleeding on Touch',_bool(exam['bleeding'])),
-            ]),
-            const SizedBox(height: 16),
-
-            // ── Section D · Associated Findings ──────────────────────────
-            _sectionTitle(context, 'D · Associated Findings'),
-            const SizedBox(height: 10),
-            _clinicalCard(context, [
-              _row(context, 'Lymph Node Palpable', _bool(assoc['lymphPalpable'])),
-              if (assoc['lymphPalpable'] == true) ...[
-                _row(context, 'Node Tender',    assoc['tender']       ?? 'N/A'),
-                _row(context, 'Node Mobility',  assoc['nodeMobility'] ?? 'N/A'),
-              ],
-              _row(context, 'Paraesthesia',     _bool(assoc['paraesthesia'])),
-              _row(context, 'Weight Loss',      _bool(assoc['weightLoss'])),
-              _row(context, 'Fever',            _bool(assoc['fever'])),
-            ]),
+            for (final section in sections) ...[
+              _sectionTitle(context, section.title),
+              const SizedBox(height: 10),
+              _clinicalCard(context, [
+                for (final field in section.fields.entries)
+                  _row(context, field.key, field.value),
+              ]),
+              if (section != sections.last) const SizedBox(height: 20),
+            ],
           ]),
         ),
       ),
@@ -429,8 +369,8 @@ class CaseDetailPage extends StatelessWidget {
         decoration: BoxDecoration(color: context.palette.brand,
             borderRadius: BorderRadius.circular(2))),
     const SizedBox(width: 8),
-    Text(t, style: TextStyle(color: context.palette.ink, fontSize: 13.5,
-        fontWeight: FontWeight.w700)),
+    Expanded(child: Text(t, style: TextStyle(color: context.palette.ink,
+        fontSize: 13.5, fontWeight: FontWeight.w700))),
   ]);
 
   // ── Clinical card ─────────────────────────────────────────────────────────
@@ -506,68 +446,6 @@ class CaseDetailPage extends StatelessWidget {
       )).toList(),
     ),
   );
-
-  // ── Trend Card ────────────────────────────────────────────────────────────
-  Widget _trendCard(BuildContext context, String patientId) {
-    final palette = context.palette;
-    return FutureBuilder<List<Map<String, dynamic>>>(
-      future: LocalDb.instance.getPatientHistory(patientId),
-      builder: (context, snap) {
-        if (!snap.hasData || snap.data!.isEmpty) {
-          return const SizedBox.shrink();
-        }
-        final history = snap.data!;
-        if (history.length < 2) {
-          return Container(
-            width: double.infinity, padding: const EdgeInsets.all(16),
-            decoration: palette.panel,
-            child: Text('A trend appears after the second assessment.',
-                textAlign: TextAlign.center, style: TextStyle(color: palette.secondary, fontSize: 12)),
-          );
-        }
-
-        final List<FlSpot> spots = [];
-        for (int i = 0; i < history.length; i++) {
-          final score = (history[i]['risk_score'] as num?)?.toDouble() ?? 0.0;
-          spots.add(FlSpot(i.toDouble(), score));
-        }
-
-        return Container(
-          height: 200, width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(10, 20, 24, 10),
-          decoration: palette.panel,
-          child: LineChart(
-            LineChartData(
-              gridData: const FlGridData(show: false),
-              titlesData: const FlTitlesData(
-                rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                leftTitles: AxisTitles(
-                  sideTitles: SideTitles(showTitles: true, reservedSize: 30, interval: 25),
-                ),
-              ),
-              borderData: FlBorderData(show: false),
-              lineBarsData: [
-                LineChartBarData(
-                  spots: spots,
-                  isCurved: true,
-                  color: palette.brand,
-                  barWidth: 3,
-                  dotData: const FlDotData(show: true),
-                  belowBarData: BarAreaData(
-                    show: true,
-                    color: palette.brand.withAlpha((255 * 0.1).round()),
-                  ),
-                ),
-              ],
-              minY: 0, maxY: 100,
-            ),
-          ),
-        );
-      },
-    );
-  }
 
   // ── PDF Generation ────────────────────────────────────────────────────────
   Future<void> _generatePdfReport(BuildContext context, Map<String, dynamic> c,
@@ -792,7 +670,4 @@ class CaseDetailPage extends StatelessWidget {
       ])),
     );
   }
-
-  // ── Helpers ───────────────────────────────────────────────────────────────
-  String _bool(dynamic v) => v == true ? 'Yes' : 'No';
 }
