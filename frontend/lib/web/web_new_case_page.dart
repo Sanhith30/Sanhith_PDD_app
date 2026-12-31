@@ -1,8 +1,9 @@
+import '../consent_check.dart';
+import '../design.dart';
+import 'clinical_switch.dart';
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../db/local_db.dart';
 import '../db/session.dart';
 
@@ -14,14 +15,6 @@ class WebNewCasePage extends StatefulWidget {
 }
 
 class _WebNewCasePageState extends State<WebNewCasePage> {
-  static const Color _bg      = Color(0xFFFAF7F4);
-  static const Color _surface = Color(0xFFFFFFFF);
-  static const Color _maroon  = Color(0xFF7B1E3A);
-  static const Color _accent  = Color(0xFFC9A84C);
-  static const Color _muted   = Color(0xFF9E8A8F);
-  static const Color _border  = Color(0xFFE8DDD8);
-  static const Color _text    = Color(0xFF1E0A10);
-
   final _idController        = TextEditingController();
   final _nameController      = TextEditingController();
   final _ageController       = TextEditingController();
@@ -30,7 +23,6 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
 
   bool _isSubmitting = false;
   bool _isSearching  = false;
-  bool _patientFound = false;
 
   String sex             = "Male";
   String profilePhotoUrl = "";
@@ -76,10 +68,11 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
 
   Future<void> _searchPatient() async {
     if (_idController.text.trim().isEmpty) return;
-    setState(() { _isSearching = true; _patientFound = false; });
+    setState(() => _isSearching = true);
 
     try {
       final data = await LocalDb.instance.getPatient(_idController.text.trim());
+      if (!mounted) return;
       if (data != null) {
         _nameController.text = data['name'] ?? '';
         _ageController.text  = data['age']?.toString() ?? '';
@@ -131,21 +124,21 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
           fever        = findings['fever']         ?? false;
         }
 
-        setState(() => _patientFound = true);
-        _success(clinical.isNotEmpty ? "✅ Returning patient — previous records loaded" : "✅ Patient ID confirmed — fill details");
+        _success(clinical.isNotEmpty ? "Previous findings loaded. Check them before continuing." : "Patient found. Enter the clinical findings.");
       } else {
         _clearAllFields();
-        setState(() => _patientFound = false);
-        _success("New patient registered — please fill form");
+        _success("No matching patient. Enter the patient details.");
       }
     } catch (e) {
-      _error("Patient search failed: $e");
+      if (mounted) _error("Patient search failed: $e");
     } finally {
-      setState(() => _isSearching = false);
+      if (mounted) setState(() => _isSearching = false);
     }
   }
 
   Future<void> _pickProfilePhoto() async {
+    final approved = await confirmScreeningConsent(context, portrait:true);
+    if (!mounted || !approved) return;
     final picker = ImagePicker();
     final pickedFile = await picker.pickImage(source: ImageSource.gallery, imageQuality: 70);
     if (pickedFile != null) {
@@ -158,11 +151,14 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
         fileName: pickedFile.name,
       );
 
+      if (!mounted) return;
       if (serverPath != null && serverPath.isNotEmpty) {
         setState(() {
           profilePhotoUrl = serverPath;
         });
         _success("Profile photo uploaded to server");
+      } else if (mounted) {
+        _error("Photo upload failed. Please retry.");
       }
     }
   }
@@ -205,17 +201,40 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
   }
 
   Future<void> _submitCase() async {
-    if (_idController.text.isEmpty || _nameController.text.isEmpty || _ageController.text.isEmpty) {
+    if (_idController.text.trim().isEmpty ||
+        _nameController.text.trim().isEmpty ||
+        _ageController.text.trim().isEmpty) {
       _error("Please complete all Patient Identification fields");
       return;
     }
-    if (anatomicalSite == "Select anatomical site") {
+    final identifier = _idController.text.trim();
+    if (identifier.length > 80 || identifier == '.' || identifier == '..' ||
+        RegExp(r'[/\\?#<>\x00-\x1f\x7f]').hasMatch(identifier)) {
+      _error("Use a patient ID without slashes or URL symbols.");
+      return;
+    }
+    if (_nameController.text.trim().length > 160 || RegExp(r'[<>\x00-\x1f\x7f]').hasMatch(_nameController.text)) {
+      _error("Check the patient name and remove special markup.");
+      return;
+    }
+    final age = int.tryParse(_ageController.text.trim());
+    if (age == null || age <= 0 || age > 130) {
+      _error("Please enter a valid patient age");
+      return;
+    }
+    if (anatomicalSite == "Select anatomical site" || anatomicalSite.trim().isEmpty) {
       _error("Please select an anatomical site");
+      return;
+    }
+    if (edgeType == "Select edge type" || edgeType.trim().isEmpty) {
+      _error("Please select an edge type");
       return;
     }
     setState(() => _isSubmitting = true);
 
     try {
+      final approved = await confirmScreeningConsent(context);
+      if (!mounted || !approved) return;
       final String doctorId = Session.instance.doctorId;
       final Map<String, dynamic> clinicalData = {
         'demographics': {
@@ -260,7 +279,7 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
       await LocalDb.instance.savePatient(
         patientId:    _idController.text.trim(),
         name:         _nameController.text.trim(),
-        age:          int.tryParse(_ageController.text.trim()) ?? 0,
+        age:          age,
         sex:          sex,
         photoPath:    profilePhotoUrl,
         clinicalData: clinicalData,
@@ -284,31 +303,31 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
   }
 
   void _error(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: _red));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: Sentry.high));
   }
 
   void _success(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: Colors.green));
   }
 
-  static const Color _red = Color(0xFFC62828);
-
   @override
   Widget build(BuildContext context) {
+    final palette = context.palette;
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: palette.paper,
       appBar: AppBar(
-        title: const Text('Add Diagnostic Case', style: TextStyle(color: _text, fontWeight: FontWeight.bold)),
-        backgroundColor: Colors.white,
-        elevation: 1,
-        iconTheme: const IconThemeData(color: _text),
+        actions: [Padding(padding: EdgeInsets.only(right: 24), child: Center(child: Text('Step 1 of 2', style: TextStyle(color: palette.wine, fontWeight: FontWeight.w600))))],
+        title: Text('New case', style: TextStyle(color: palette.ink, fontWeight: FontWeight.bold)),
+        backgroundColor: palette.paper,
+        elevation: 0,
+        iconTheme: IconThemeData(color: palette.ink),
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(40.0),
+        padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 720 ? 14 : 32),
         child: Column(
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            ClinicalColumns(
+              minWidth: 1190,
               children: [
                 // Left Column: Identification and Demographics
                 Expanded(
@@ -321,7 +340,7 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
                     ],
                   ),
                 ),
-                const SizedBox(width: 28),
+                const SizedBox(width: 20),
                 // Center Column: Lesion History
                 Expanded(
                   flex: 10,
@@ -333,7 +352,7 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
                     ],
                   ),
                 ),
-                const SizedBox(width: 28),
+                const SizedBox(width: 20),
                 // Right Column: Clinical Examination & Action
                 Expanded(
                   flex: 11,
@@ -354,13 +373,14 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
   }
 
   Widget _buildIdCard() {
+    final palette = context.palette;
     return Container(
-      padding: const EdgeInsets.all(28),
-      decoration: BoxDecoration(color: _surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: _border)),
+      padding: const EdgeInsets.all(20),
+      decoration: palette.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Patient Identification', style: TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.bold)),
+          const SectionLead('Patient Identification', icon: Icons.badge_outlined),
           const SizedBox(height: 20),
           Row(
             children: [
@@ -373,8 +393,8 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
                   suffix: IconButton(
                     onPressed: _searchPatient,
                     icon: _isSearching 
-                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 1.5, color: _maroon))
-                        : const Icon(Icons.search_rounded, color: _maroon),
+                        ? SizedBox(width: 16, height: 16, child: EqualizerBars(color: palette.brand, semanticsLabel: 'Looking up patient'))
+                        : Icon(Icons.search_rounded, color: palette.brand),
                   ),
                 ),
               ),
@@ -394,18 +414,17 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
             ],
           ),
           const SizedBox(height: 16),
-          Row(
+          Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 10,
             children: [
-              const Text('Sex:  ', style: TextStyle(color: _text, fontWeight: FontWeight.bold, fontSize: 13)),
+              Text('Sex:  ', style: TextStyle(color: palette.ink, fontWeight: FontWeight.bold, fontSize: 13)),
               _buildChoiceChip('Male', sex == 'Male', (val) => setState(() => sex = 'Male')),
               const SizedBox(width: 10),
               _buildChoiceChip('Female', sex == 'Female', (val) => setState(() => sex = 'Female')),
-              const Spacer(),
               ElevatedButton.icon(
                 onPressed: _pickProfilePhoto,
                 icon: const Icon(Icons.add_a_photo_outlined, size: 16, color: Colors.white),
-                label: const Text('PHOTO', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
-                style: ElevatedButton.styleFrom(backgroundColor: _maroon, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
+                label: const Text('Photo', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                style: ElevatedButton.styleFrom(backgroundColor: palette.action, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
               ),
             ],
           ),
@@ -415,13 +434,14 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
   }
 
   Widget _buildDemographicsCard() {
+    final palette = context.palette;
     return Container(
-      padding: const EdgeInsets.all(28),
-      decoration: BoxDecoration(color: _surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: _border)),
+      padding: const EdgeInsets.all(20),
+      decoration: palette.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Demographics & Habits', style: TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.bold)),
+          const SectionLead('Demographics & Habits', icon: Icons.people_outline_rounded),
           const SizedBox(height: 20),
           _buildDropdownLabel('Smoking History', smokingHistory, ['No', 'Past', 'Current'], (val) {
             if (val != null) setState(() => smokingHistory = val);
@@ -440,8 +460,8 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Smokeless Tobacco Use', style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
-              Switch.adaptive(value: smokelessTobacco, activeColor: _maroon, onChanged: (val) => setState(() => smokelessTobacco = val)),
+              Expanded(child: Text('Smokeless Tobacco Use', style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold))),
+              clinicalSwitch(context, value: smokelessTobacco, tint: palette.brand, onChanged: (val) => setState(() => smokelessTobacco = val)),
             ],
           ),
           const SizedBox(height: 16),
@@ -449,16 +469,16 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
             if (val != null) setState(() => alcoholUse = val);
           }),
           const SizedBox(height: 20),
-          const Text('Systemic Conditions', style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
+          Text('Systemic Conditions', style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
           const SizedBox(height: 10),
           Wrap(
             spacing: 12,
             runSpacing: 10,
             children: conditions.keys.map((key) {
               return FilterChip(
-                label: Text(key, style: TextStyle(color: conditions[key]! ? Colors.white : _text, fontSize: 12)),
+                label: Text(key, style: TextStyle(color: conditions[key]! ? Colors.white : palette.ink, fontSize: 12)),
                 selected: conditions[key]!,
-                selectedColor: _maroon,
+                selectedColor: palette.action,
                 checkmarkColor: Colors.white,
                 onSelected: (selected) => setState(() => conditions[key] = selected),
               );
@@ -471,12 +491,12 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
 
   Widget _buildLesionHistoryCard() {
     return Container(
-      padding: const EdgeInsets.all(28),
-      decoration: BoxDecoration(color: _surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: _border)),
+      padding: const EdgeInsets.all(20),
+      decoration: context.palette.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Lesion History', style: TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.bold)),
+          const SectionLead('Lesion History', icon: Icons.history_rounded),
           const SizedBox(height: 20),
           _buildDropdownLabel('Duration', duration, ['< 2 weeks', '2-3 weeks', '> 3 weeks'], (val) {
             if (val != null) setState(() => duration = val);
@@ -503,19 +523,20 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
   }
 
   Widget _buildAssociatedFindingsCard() {
+    final palette = context.palette;
     return Container(
-      padding: const EdgeInsets.all(28),
-      decoration: BoxDecoration(color: _surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: _border)),
+      padding: const EdgeInsets.all(20),
+      decoration: palette.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Associated Findings', style: TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.bold)),
+          const SectionLead('Associated Findings', icon: Icons.visibility_outlined),
           const SizedBox(height: 20),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Palpable Lymph Nodes', style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
-              Switch.adaptive(value: lymphNode, activeColor: _maroon, onChanged: (val) => setState(() => lymphNode = val)),
+              Expanded(child: Text('Palpable Lymph Nodes', style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold))),
+              clinicalSwitch(context, value: lymphNode, tint: palette.brand, onChanged: (val) => setState(() => lymphNode = val)),
             ],
           ),
           if (lymphNode) ...[
@@ -532,24 +553,24 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Paraesthesia / Anaesthesia', style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
-              Switch.adaptive(value: paraesthesia, activeColor: _maroon, onChanged: (val) => setState(() => paraesthesia = val)),
+              Expanded(child: Text('Paraesthesia / Anaesthesia', style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold))),
+              clinicalSwitch(context, value: paraesthesia, tint: palette.brand, onChanged: (val) => setState(() => paraesthesia = val)),
             ],
           ),
           const SizedBox(height: 16),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Unexplained Weight Loss', style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
-              Switch.adaptive(value: weightLoss, activeColor: _maroon, onChanged: (val) => setState(() => weightLoss = val)),
+              Expanded(child: Text('Unexplained Weight Loss', style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold))),
+              clinicalSwitch(context, value: weightLoss, tint: palette.brand, onChanged: (val) => setState(() => weightLoss = val)),
             ],
           ),
           const SizedBox(height: 16),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Systemic Fever', style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
-              Switch.adaptive(value: fever, activeColor: _maroon, onChanged: (val) => setState(() => fever = val)),
+              Expanded(child: Text('Systemic Fever', style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold))),
+              clinicalSwitch(context, value: fever, tint: palette.brand, onChanged: (val) => setState(() => fever = val)),
             ],
           ),
         ],
@@ -558,13 +579,14 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
   }
 
   Widget _buildClinicalExamCard() {
+    final palette = context.palette;
     return Container(
-      padding: const EdgeInsets.all(28),
-      decoration: BoxDecoration(color: _surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: _border)),
+      padding: const EdgeInsets.all(20),
+      decoration: palette.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Clinical Examination', style: TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.bold)),
+          const SectionLead('Clinical Examination', icon: Icons.biotech_outlined),
           const SizedBox(height: 20),
           _buildDropdownLabel(
             'Anatomical Site',
@@ -575,18 +597,18 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
             },
           ),
           const SizedBox(height: 20),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
             children: [
-              const Text('Lesion Size (mm)', style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
-              Text('$lesionSize mm', style: const TextStyle(color: _maroon, fontWeight: FontWeight.bold, fontSize: 14)),
+              Text('Lesion size', style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
+              Text('$lesionSize mm', style: TextStyle(color: palette.brand, fontWeight: FontWeight.bold, fontSize: 14)),
             ],
           ),
           Slider(
             value: lesionSize.toDouble(),
             min: 0, max: 50,
-            activeColor: _maroon,
-            inactiveColor: _border,
+            activeColor: palette.brand,
+            inactiveColor: palette.line,
             onChanged: (val) => setState(() => lesionSize = val.toInt()),
           ),
           const SizedBox(height: 16),
@@ -610,16 +632,16 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Induration (Hardness) on Palpation', style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
-              Switch.adaptive(value: induration, activeColor: _maroon, onChanged: (val) => setState(() => induration = val)),
+              Expanded(child: Text('Induration (Hardness) on Palpation', style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold))),
+              clinicalSwitch(context, value: induration, tint: palette.brand, onChanged: (val) => setState(() => induration = val)),
             ],
           ),
           const SizedBox(height: 16),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Bleeding on Palpation', style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
-              Switch.adaptive(value: bleeding, activeColor: _maroon, onChanged: (val) => setState(() => bleeding = val)),
+              Expanded(child: Text('Bleeding on Palpation', style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold))),
+              clinicalSwitch(context, value: bleeding, tint: palette.brand, onChanged: (val) => setState(() => bleeding = val)),
             ],
           ),
         ],
@@ -634,25 +656,27 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
       child: ElevatedButton(
         onPressed: _isSubmitting ? null : _submitCase,
         style: ElevatedButton.styleFrom(
-          backgroundColor: _maroon,
+          backgroundColor: context.palette.action,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          elevation: 4,
+          elevation: 0,
+          disabledBackgroundColor: context.palette.actionDeep,
         ),
         child: _isSubmitting
-            ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-            : const Text('SUBMIT CLINICAL FINDINGS', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14, letterSpacing: 0.5)),
+            ? const SizedBox(width: 22, height: 22, child: EqualizerBars(color: Colors.white, semanticsLabel: 'Saving case'))
+            : const Text('Continue to image', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14, letterSpacing: 0.5)),
       ),
     );
   }
 
   Widget _buildInputLabelField({required String label, required TextEditingController controller, required String hint, TextInputType keyboardType = TextInputType.text, Widget? suffix}) {
+    final palette = context.palette;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(color: _text, fontSize: 12.5, fontWeight: FontWeight.bold)),
+        Text(label, style: TextStyle(color: palette.ink, fontSize: 12.5, fontWeight: FontWeight.bold)),
         const SizedBox(height: 6),
         Container(
-          decoration: BoxDecoration(color: _bg, borderRadius: BorderRadius.circular(10), border: Border.all(color: _border)),
+          decoration: BoxDecoration(color: palette.field, borderRadius: Sentry.radius, border: Border.all(color: palette.line)),
           padding: const EdgeInsets.symmetric(horizontal: 14),
           child: TextField(
             controller: controller,
@@ -660,7 +684,7 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
             style: const TextStyle(fontSize: 13.5),
             decoration: InputDecoration(
               hintText: hint,
-              hintStyle: TextStyle(color: _muted.withOpacity(0.5)),
+              hintStyle: TextStyle(color: palette.secondary),
               suffixIcon: suffix,
               border: InputBorder.none,
             ),
@@ -671,20 +695,27 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
   }
 
   Widget _buildDropdownLabel(String label, String value, List<String> items, ValueChanged<String?> onChanged) {
+    final palette = context.palette;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(color: _text, fontSize: 12.5, fontWeight: FontWeight.bold)),
+        Text(label, style: TextStyle(color: palette.ink, fontSize: 12.5, fontWeight: FontWeight.bold)),
         const SizedBox(height: 6),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: BoxDecoration(color: _bg, borderRadius: BorderRadius.circular(10), border: Border.all(color: _border)),
+          decoration: BoxDecoration(color: palette.field, borderRadius: Sentry.radius, border: Border.all(color: palette.line)),
           child: DropdownButtonHideUnderline(
             child: DropdownButton<String>(
               value: items.contains(value) ? value : (items.isNotEmpty ? items.first : null),
               isExpanded: true,
               onChanged: onChanged,
-              items: items.map((item) => DropdownMenuItem(value: item, child: Text(item, style: const TextStyle(fontSize: 13.5)))).toList(),
+              // Keep the stored value intact. CanvasKit treats the emoji
+              // variation selector as a missing glyph in these labels.
+              items: items.map((item) => DropdownMenuItem(
+                value: item,
+                child: Text(item.replaceAll(' (Risk ⚠️)', ' (risk)').replaceAll(' ⚠️', ' (risk)'),
+                    style: const TextStyle(fontSize: 13.5)),
+              )).toList(),
             ),
           ),
         ),
@@ -693,15 +724,16 @@ class _WebNewCasePageState extends State<WebNewCasePage> {
   }
 
   Widget _buildChoiceChip(String label, bool selected, ValueChanged<bool> onSelected) {
+    final palette = context.palette;
     return ChoiceChip(
       label: Text(label),
       selected: selected,
       onSelected: onSelected,
-      selectedColor: _maroon,
-      backgroundColor: _bg,
-      labelStyle: TextStyle(color: selected ? Colors.white : _text, fontSize: 12, fontWeight: FontWeight.bold),
+      selectedColor: palette.action,
+      backgroundColor: palette.paper,
+      labelStyle: TextStyle(color: selected ? Colors.white : palette.ink, fontSize: 12, fontWeight: FontWeight.bold),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      side: BorderSide(color: selected ? _maroon : _border),
+      side: BorderSide(color: selected ? palette.action : palette.line),
     );
   }
 }

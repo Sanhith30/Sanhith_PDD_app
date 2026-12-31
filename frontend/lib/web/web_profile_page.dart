@@ -1,3 +1,5 @@
+import '../app_info.dart';
+import '../design.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,26 +14,18 @@ class WebProfilePage extends StatefulWidget {
 }
 
 class _WebProfilePageState extends State<WebProfilePage> {
-  static const Color _bg      = Color(0xFFFAF7F4);
-  static const Color _surface = Color(0xFFFFFFFF);
-  static const Color _maroon  = Color(0xFF7B1E3A);
-  static const Color _maroonD = Color(0xFF5C1028);
-  static const Color _accent  = Color(0xFFC9A84C);
-  static const Color _muted   = Color(0xFF9E8A8F);
-  static const Color _border  = Color(0xFFE8DDD8);
-  static const Color _text    = Color(0xFF1E0A10);
-  static const Color _red     = Color(0xFFC62828);
 
   final _oldPassCtrl  = TextEditingController();
   final _newPassCtrl  = TextEditingController();
   final _confPassCtrl = TextEditingController();
 
   bool _loading = false;
+  bool _savingPhoto = false;
   int _totalCases = 0;
   int _highRisk = 0;
   String _dept = 'Oral Medicine & Radiology';
   String _facilityId = 'SVDC-MAIN';
-  String _licenseNo = 'DCI-98745-A';
+  String _licenseNo = '';
 
   bool _obscureOld = true;
   bool _obscureNew = true;
@@ -69,7 +63,7 @@ class _WebProfilePageState extends State<WebProfilePage> {
     final prefs = await SharedPreferences.getInstance();
     final dept = prefs.getString('pref_dept') ?? 'Oral Medicine & Radiology';
     final facility = prefs.getString('pref_facility_id') ?? 'SVDC-MAIN';
-    final license = prefs.getString('pref_license_no') ?? 'DCI-98745-A';
+    final license = prefs.getString('pref_license_no') ?? '';
 
     setState(() {
       _totalCases = uniqueCases.length;
@@ -83,21 +77,23 @@ class _WebProfilePageState extends State<WebProfilePage> {
   Future<void> _pickProfilePhoto() async {
     final picker = ImagePicker();
     final file = await picker.pickImage(source: ImageSource.gallery, imageQuality: 70);
-    if (file != null) {
-      setState(() => _loading = true);
+    if (mounted && file != null) {
+      setState(() => _savingPhoto = true);
       try {
         final bytes = await file.readAsBytes();
         final success = await LocalDb.instance.updateProfilePhoto(
           imageBytes: bytes,
           fileName: file.name,
         );
+        if (!mounted) return;
         if (success) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profile photo updated successfully!')));
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profile photo updated.')));
         }
       } catch (e) {
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to update photo: $e')));
       } finally {
-        setState(() => _loading = false);
+        if (mounted) setState(() => _savingPhoto = false);
       }
     }
   }
@@ -111,8 +107,8 @@ class _WebProfilePageState extends State<WebProfilePage> {
       _error('Please fill in all password fields.');
       return;
     }
-    if (newPass.length < 6) {
-      _error('New password must be at least 6 characters.');
+    if (newPass.runes.length < 12) {
+      _error('New password must be at least 12 characters.');
       return;
     }
     if (newPass.contains(' ')) {
@@ -130,29 +126,30 @@ class _WebProfilePageState extends State<WebProfilePage> {
 
     setState(() => _loading = true);
     try {
-      final success = await LocalDb.instance.changePassword(
+      final problem = await LocalDb.instance.changePassword(
         Session.instance.email ?? '',
         oldPass,
         newPass,
       );
 
-      if (success) {
+      if (!mounted) return;
+      if (problem == null) {
         _oldPassCtrl.clear();
         _newPassCtrl.clear();
         _confPassCtrl.clear();
-        _success('Password updated successfully!');
+        _success('Password updated.');
       } else {
-        _error('Incorrect current password.');
+        _error(problem);
       }
     } catch (e) {
       _error(e.toString().replaceAll('Exception: ', ''));
     } finally {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
   void _error(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: _red));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: Sentry.high));
   }
 
   void _success(String msg) {
@@ -162,38 +159,29 @@ class _WebProfilePageState extends State<WebProfilePage> {
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(40.0),
+      padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 720 ? 14 : 32),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header
-          const Text(
-            'Clinician Profile',
-            style: TextStyle(color: _text, fontSize: 32, fontWeight: FontWeight.bold, letterSpacing: 0.5),
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'Manage clinician profile photo, medical credentials, and security password.',
-            style: TextStyle(color: _muted, fontSize: 14.5),
-          ),
-          const SizedBox(height: 40),
+          const WorkspaceTitle('Clinician Profile', subtitle: 'Professional details and account security'),
+          const SizedBox(height: 26),
 
           // Double column profile panels
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Left Column: Profile Card & Stats
+          ClinicalColumns(
+              minWidth: 900,
+              children: [
+                // Left Column: Profile Card & Stats
               Expanded(
                 flex: 12,
                 child: Column(
                   children: [
                     _buildClinicianCard(),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 20),
                     _buildStatsCard(),
                   ],
                 ),
               ),
-              const SizedBox(width: 28),
+              const SizedBox(width: 20),
               // Right Column: Change Password Card
               Expanded(
                 flex: 11,
@@ -207,25 +195,22 @@ class _WebProfilePageState extends State<WebProfilePage> {
   }
 
   Widget _buildClinicianCard() {
+    final palette = context.palette;
     final String photo = Session.instance.photoPath ?? '';
     return Container(
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _border),
-      ),
+      padding: const EdgeInsets.all(20),
+      decoration: palette.cover.copyWith(borderRadius: Sentry.panelRadius, boxShadow: palette.lift),
       child: Row(
         children: [
           // Profile image
           Stack(
             children: [
               Container(
-                width: 96, height: 96,
+                width: 82, height: 82,
                 decoration: BoxDecoration(
-                  color: _bg,
+                  color: palette.paper,
                   shape: BoxShape.circle,
-                  border: Border.all(color: _accent.withOpacity(0.5), width: 2),
+                  border: Border.all(color: palette.gold.withAlpha((255 * 0.5).round()), width: 2),
                   image: photo.isNotEmpty
                       ? DecorationImage(
                           image: NetworkImage(LocalDb.resolveUrl(photo)),
@@ -233,44 +218,47 @@ class _WebProfilePageState extends State<WebProfilePage> {
                         )
                       : null,
                 ),
-                child: photo.isEmpty ? const Icon(Icons.person_rounded, color: _muted, size: 48) : null,
+                child: photo.isEmpty ? Icon(Icons.person_rounded, color: palette.secondary, size: 38) : null,
               ),
               Positioned(
                 bottom: 0, right: 0,
                 child: Container(
-                  width: 32, height: 32,
-                  decoration: const BoxDecoration(color: _maroon, shape: BoxShape.circle),
+                  width: 40, height: 40,
+                  decoration: BoxDecoration(color: palette.action, shape: BoxShape.circle),
                   child: IconButton(
-                    onPressed: _pickProfilePhoto,
-                    icon: const Icon(Icons.camera_alt_outlined, size: 14, color: Colors.white),
+                    tooltip: 'Change profile photo',
+                    onPressed: _savingPhoto ? null : _pickProfilePhoto,
+                    icon: _savingPhoto
+                        ? const EqualizerBars(width: 20, color: Colors.white, semanticsLabel: 'Saving photo')
+                        : const Icon(Icons.camera_alt_outlined, size: 18, color: Colors.white),
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(width: 28),
+          const SizedBox(width: 16),
           // Description details
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(Session.instance.displayName, style: const TextStyle(color: _text, fontSize: 22, fontWeight: FontWeight.bold)),
+                Text(Session.instance.displayName, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 6),
-                Text(Session.instance.email ?? '', style: const TextStyle(color: _muted, fontSize: 14)),
+                ProfileEmail(Session.instance.email ?? '', style: const TextStyle(color: Color(0xFFFFEBED), fontSize: 14)),
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    const Icon(Icons.business_rounded, color: _accent, size: 16),
+                    const Icon(Icons.business_rounded, color: Sentry.champagne, size: 16),
                     const SizedBox(width: 8),
-                    Expanded(child: Text(_dept, style: const TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.w500))),
+                    Expanded(child: Text(_dept, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500))),
                   ],
                 ),
                 const SizedBox(height: 6),
                 Row(
                   children: [
-                    const Icon(Icons.local_hospital_outlined, color: _accent, size: 16),
+                    const Icon(Icons.local_hospital_outlined, color: Sentry.champagne, size: 16),
                     const SizedBox(width: 8),
-                    Text('Facility ID: $_facilityId', style: const TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.w500)),
+                    Flexible(child: Text('Facility ID: $_facilityId', style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500))),
                   ],
                 ),
               ],
@@ -282,46 +270,43 @@ class _WebProfilePageState extends State<WebProfilePage> {
   }
 
   Widget _buildStatsCard() {
+    final palette = context.palette;
     return Container(
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _border),
-      ),
+      padding: const EdgeInsets.all(20),
+      decoration: palette.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Clinical Performance statistics', style: TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 24),
+          const SectionLead('Screening activity', icon: Icons.insights_rounded),
+          const SizedBox(height: 20),
           Row(
             children: [
               Expanded(
                 child: Column(
                   children: [
-                    Text(_totalCases.toString(), style: const TextStyle(color: _text, fontSize: 28, fontWeight: FontWeight.bold)),
+                    Text(_totalCases.toString(), style: TextStyle(color: palette.ink, fontSize: 28, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 4),
-                    const Text('Total Screened', style: TextStyle(color: _muted, fontSize: 12.5)),
+                    Text('Total Screened', style: TextStyle(color: palette.secondary, fontSize: 12.5)),
                   ],
                 ),
               ),
-              Container(width: 1, height: 48, color: _border),
+              Container(width: 1, height: 48, color: palette.line),
               Expanded(
                 child: Column(
                   children: [
-                    Text(_highRisk.toString(), style: const TextStyle(color: _red, fontSize: 28, fontWeight: FontWeight.bold)),
+                    Text(_highRisk.toString(), style: TextStyle(color: palette.high, fontSize: 28, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 4),
-                    const Text('High Risk Alerts', style: TextStyle(color: _muted, fontSize: 12.5)),
+                    Text('High Risk Alerts', style: TextStyle(color: palette.secondary, fontSize: 12.5)),
                   ],
                 ),
               ),
-              Container(width: 1, height: 48, color: _border),
+              Container(width: 1, height: 48, color: palette.line),
               Expanded(
                 child: Column(
                   children: [
-                    Text(_licenseNo, style: const TextStyle(color: _maroon, fontSize: 18, fontWeight: FontWeight.bold)),
+                    Text(_licenseNo.isEmpty ? 'Not recorded' : _licenseNo, style: TextStyle(color: palette.brand, fontSize: 18, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 4),
-                    const Text('License No.', style: TextStyle(color: _muted, fontSize: 12.5)),
+                    Text('License No.', style: TextStyle(color: palette.secondary, fontSize: 12.5)),
                   ],
                 ),
               ),
@@ -333,19 +318,16 @@ class _WebProfilePageState extends State<WebProfilePage> {
   }
 
   Widget _buildChangePasswordCard() {
+    final palette = context.palette;
     return Container(
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _border),
-      ),
+      padding: const EdgeInsets.all(20),
+      decoration: palette.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Update Security Password', style: TextStyle(color: _text, fontSize: 18, fontWeight: FontWeight.bold)),
+          const SectionLead('Change password', icon: Icons.lock_outline_rounded),
           const SizedBox(height: 8),
-          const Text('Set a new credentials passphrase.', style: TextStyle(color: _muted, fontSize: 13)),
+          Text('Enter your current password and choose a new one.', style: TextStyle(color: palette.secondary, fontSize: 13)),
           const SizedBox(height: 28),
 
           _buildLabel('Current Password'),
@@ -356,7 +338,7 @@ class _WebProfilePageState extends State<WebProfilePage> {
             obscure: _obscureOld,
             suffix: GestureDetector(
               onTap: () => setState(() => _obscureOld = !_obscureOld),
-              child: Icon(_obscureOld ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18, color: _muted),
+              child: Icon(_obscureOld ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18, color: palette.secondary),
             ),
           ),
           const SizedBox(height: 20),
@@ -369,7 +351,7 @@ class _WebProfilePageState extends State<WebProfilePage> {
             obscure: _obscureNew,
             suffix: GestureDetector(
               onTap: () => setState(() => _obscureNew = !_obscureNew),
-              child: Icon(_obscureNew ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18, color: _muted),
+              child: Icon(_obscureNew ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18, color: palette.secondary),
             ),
           ),
           const SizedBox(height: 20),
@@ -382,7 +364,7 @@ class _WebProfilePageState extends State<WebProfilePage> {
             obscure: _obscureConf,
             suffix: GestureDetector(
               onTap: () => setState(() => _obscureConf = !_obscureConf),
-              child: Icon(_obscureConf ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18, color: _muted),
+              child: Icon(_obscureConf ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18, color: palette.secondary),
             ),
           ),
           const SizedBox(height: 32),
@@ -391,14 +373,14 @@ class _WebProfilePageState extends State<WebProfilePage> {
             width: double.infinity,
             height: 50,
             child: ElevatedButton(
-              onPressed: _loading ? null : _changePassword,
+              onPressed: _loading || _savingPhoto ? null : _changePassword,
               style: ElevatedButton.styleFrom(
-                backgroundColor: _maroon,
+                backgroundColor: palette.action, disabledBackgroundColor: palette.actionDeep,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
               child: _loading
-                  ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                  : const Text('UPDATE PASSWORD', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  ? const SizedBox(width: 20, height: 20, child: EqualizerBars(color: Colors.white, semanticsLabel: 'Updating password'))
+                  : const Text('Update password', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
             ),
           ),
         ],
@@ -406,18 +388,19 @@ class _WebProfilePageState extends State<WebProfilePage> {
     );
   }
 
-  Widget _buildLabel(String text) => Text(text, style: const TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold));
+  Widget _buildLabel(String text) => Text(text, style: TextStyle(color: context.palette.ink, fontSize: 13, fontWeight: FontWeight.bold));
 
   Widget _buildTextField({required TextEditingController controller, required String hint, bool obscure = false, Widget? suffix}) {
+    final palette = context.palette;
     return Container(
-      decoration: BoxDecoration(color: _bg, borderRadius: BorderRadius.circular(10), border: Border.all(color: _border)),
+      decoration: BoxDecoration(color: palette.paper, borderRadius: BorderRadius.circular(10), border: Border.all(color: palette.line)),
       child: TextField(
         controller: controller,
         obscureText: obscure,
         style: const TextStyle(fontSize: 14),
         decoration: InputDecoration(
           hintText: hint,
-          hintStyle: TextStyle(color: _muted.withOpacity(0.55)),
+          hintStyle: TextStyle(color: palette.secondary),
           suffixIcon: suffix != null ? Padding(padding: const EdgeInsets.only(right: 14), child: suffix) : null,
           suffixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 40),
           border: InputBorder.none,

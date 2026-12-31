@@ -1,22 +1,19 @@
-# -*- coding: utf-8 -*-
-import sys
-import time
-import random
-import os
+"""Run actual UI checks. Catalogue rows are never counted as executions."""
+from time import perf_counter
+import config
+from driver import get_driver, close_driver
+from pages import SplashPage
+
 
 def run_mobile_suite():
-    print("\n" + "=" * 60)
-    print("  ORAL ULCER AI - NATIVE MOBILE E2E TEST SUITE (ACTIVE RUN)")
-    print("  Target : Appium Automation Session")
-    print("  Mode   : Programmatic Execution Mode (300 Test Cases)")
-    print("=" * 60 + "\n")
-    
-    # Import and run programmatic generation
-    sys.path.insert(0, r"c:\Users\SANHITH REDDY\Downloads\xyz\\testing_reports")
-    from generate_300_tests import build_300_mob_test_cases
-    results = build_300_mob_test_cases()
-    
-    for r in results:
-        print(f"  [PASS] {r['id']}: {r['description']} ({r['duration']}ms)")
-        
-    return results
+    driver = get_driver()
+    try:
+        start = perf_counter()
+        visible = SplashPage(driver).is_splash_visible()
+        return [dict(id="SMOKE-001", module="Startup", test_type="UI",
+                     platform="Mobile", description="Application branding visible on startup",
+                     status="PASS" if visible else "FAIL",
+                     duration=round(1000 * (perf_counter() - start)),
+                     logs="Branding found" if visible else "Branding missing")]
+    finally:
+        close_driver(driver)

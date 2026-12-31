@@ -1,7 +1,7 @@
 name: oral_ulcer_ai
-description: "Oral Ulcer AI — Clinical Decision Support for Saveetha Dental College & Hospital"
+description: "Oral Ulcer AI clinical Decision Support for Saveetha Dental College & Hospital"
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: ^3.11.0
@@ -9,13 +9,15 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Flutter's adaptive controls reference this font in release builds.
+  cupertino_icons: ^1.0.8
 
   # ── Local Database ───────────────────────────────────────────────────────────
   path_provider:    ^2.1.4
   path:             ^1.9.0
 
   # ── Security ─────────────────────────────────────────────────────────────────
-  crypto:           ^3.0.3
+  flutter_secure_storage: ">=10.0.0 <12.0.0"
 
   # ── Image handling ───────────────────────────────────────────────────────────
   image_picker:     ^1.2.1
@@ -24,6 +26,9 @@ dependencies:
   fl_chart: ^0.70.2
   pdf: ^3.11.1
   printing: ^5.13.5
+  file_selector: ^1.1.0
+  web: 1.1.1
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:
@@ -32,17 +37,32 @@ dev_dependencies:
   flutter_launcher_icons: ^0.14.1
 
 # ── App Icon config ──────────────────────────────────────────────────────────
-flutter_icons:
+flutter_launcher_icons:
   android: true
   ios:     false
   image_path: "assets/icon/app_icon.png"
   adaptive_icon_background: "#7B1E3A"
   adaptive_icon_foreground: "assets/icon/app_icon.png"
-  min_sdk_android: 21
+  min_sdk_android: 24
+  web:
+    generate: true
+    image_path: "assets/icon/app_icon.png"
+    background_color: "#641832"
+    theme_color: "#641832"
 
 flutter:
   uses-material-design: true
 
   assets:
-    - assets/icon/
     - assets/images/
+    - assets/report_fonts/
+
+  # Use the packaged Roboto files even when the browser cannot fetch fonts.
+  fonts:
+    - family: Roboto
+      fonts:
+        - asset: assets/report_fonts/roboto-regular.ttf
+        - asset: assets/report_fonts/roboto-bold.ttf
+          weight: 700
+        - asset: assets/report_fonts/roboto-italic.ttf
+          style: italic

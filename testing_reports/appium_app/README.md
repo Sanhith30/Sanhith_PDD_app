@@ -1,3 +1,5 @@
+**Current coverage** · Run `python run_tests.py` for one live startup smoke check. A working driver and target are required. The historical coverage descriptions and old execution spreadsheets below are scenario examples, not measured results.
+
 # Python Appium Native Android Automated Testing Suite
 
 This directory contains the automated end-to-end (E2E) testing suite for the **PDD Oral Ulcer AI Android Mobile Application** written in **Python** using the **Page Object Model (POM)** pattern. It automatically installs, executes test cases on a connected Android phone/emulator, and compiles results into a beautifully styled Excel analysis report: `reports/Mobile_Test_Execution_Report.xlsx`.

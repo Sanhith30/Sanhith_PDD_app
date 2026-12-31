@@ -11,7 +11,7 @@ from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from openpyxl.utils import get_column_letter
 
 
-def generate_report(results, filename="Mobile_Test_Execution_Report.xlsx"):
+def generate_report(results, filename="Mobile_Simulated_Example.xlsx"):
     """
     Generates a beautifully styled Excel spreadsheet containing test run results.
     """
@@ -346,4 +346,4 @@ if __name__ == "__main__":
                 "status": status, "duration": duration, "logs": log_msg
             })
 
-        generate_report(mock_results, "Mobile_Test_Execution_Report.xlsx")
+        generate_report(mock_results, "Mobile_Simulated_Example.xlsx")

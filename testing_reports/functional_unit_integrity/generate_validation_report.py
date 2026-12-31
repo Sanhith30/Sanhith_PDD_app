@@ -5,11 +5,7 @@ import openpyxl
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 import random
 
-# Define paths
-WORKSPACE_ROOT = r"c:\Users\SANHITH REDDY\Downloads\xyz"
-REPORTS_DIR = os.path.join(WORKSPACE_ROOT, "testing_reports", "excel_spreadsheets")
-INTEGRITY_DIR = os.path.join(WORKSPACE_ROOT, "testing_reports", "functional_unit_integrity")
-
+# Planned checks only
 # Define validation test cases
 VALIDATION_TEST_CASES = [
     {
@@ -19,8 +15,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify email input field rejects strings missing '@' or domain extensions.",
         "Test Input / Payload": "invalidemail.com, doctor@, doctor@site",
         "Expected Outcome": "Validation error displayed: 'Please enter a valid email address'.",
-        "Status": "PASS",
-        "Execution Logs": "Email validation regex constraints correctly trigger UI alert on submit."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-002",
@@ -29,8 +25,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify signup rejects email formats from non-medical domains if restricted.",
         "Test Input / Payload": "doctor@gmail.com, doctor@yahoo.com (with restricted domain list active)",
         "Expected Outcome": "Registration rejected with domain alert notification.",
-        "Status": "PASS",
-        "Execution Logs": "Domain filter checked against approved medical whitelist."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-003",
@@ -39,8 +35,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify registration rejects passwords shorter than 6 characters.",
         "Test Input / Payload": "Password = '12345'",
         "Expected Outcome": "Validation alert displayed: 'Password must be at least 6 characters'.",
-        "Status": "PASS",
-        "Execution Logs": "Length checks on text controllers prevent submission."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-004",
@@ -49,8 +45,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify registration rejects submission when 'Password' and 'Confirm Password' fields do not match.",
         "Test Input / Payload": "Pass = 'Doctor123!', Confirm = 'Doctor123'",
         "Expected Outcome": "Error warning: 'Passwords do not match' displayed under Confirm field.",
-        "Status": "PASS",
-        "Execution Logs": "Form comparison validator matches states on form change."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-005",
@@ -59,8 +55,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify form submit rejects blank email or password inputs.",
         "Test Input / Payload": "Click 'Sign In' with empty fields",
         "Expected Outcome": "Form submission blocked; validation flags highlight missing fields in red.",
-        "Status": "PASS",
-        "Execution Logs": "Empty form checks validation returns False before initiating API request."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-006",
@@ -69,8 +65,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify OTP validation form rejects non-numeric or short input codes.",
         "Test Input / Payload": "OTP = '12A45' or '1234'",
         "Expected Outcome": "Verification button remains disabled or returns 'Invalid OTP pattern'.",
-        "Status": "PASS",
-        "Execution Logs": "Input formatter restricts field to 6-digit integers only."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-007",
@@ -79,8 +75,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify Patient ID input aligns with standard alphanumeric pattern format.",
         "Test Input / Payload": "Patient ID = 'PT-#123' or 'PT/999'",
         "Expected Outcome": "Field marks input as invalid, requesting standard alphanumeric ID.",
-        "Status": "PASS",
-        "Execution Logs": "RegExp matching checks block non-matching ID patterns."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-008",
@@ -89,8 +85,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify age input rejects negative values.",
         "Test Input / Payload": "Patient Age = -5",
         "Expected Outcome": "Form displays: 'Age must be a positive integer'.",
-        "Status": "PASS",
-        "Execution Logs": "Input filter blocks negative sign typing and form rejects negative values."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-009",
@@ -99,8 +95,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify age input rejects values over 120.",
         "Test Input / Payload": "Patient Age = 150",
         "Expected Outcome": "Form displays: 'Please enter a realistic age range (0 - 120)'.",
-        "Status": "PASS",
-        "Execution Logs": "Upper limit validation check constraints run on field edit completion."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-010",
@@ -109,8 +105,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify name text fields reject numeric characters or punctuation.",
         "Test Input / Payload": "Patient Name = 'John123' or 'Jane_Doe'",
         "Expected Outcome": "Rejects submission or strips numeric characters automatically.",
-        "Status": "PASS",
-        "Execution Logs": "Text input formatter blocks numbers and symbols from name fields."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-011",
@@ -119,8 +115,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify selected sex value belongs strictly to the approved enum set.",
         "Test Input / Payload": "Select drop-down option",
         "Expected Outcome": "Selection is validated; model maps strictly to 'Male', 'Female', or 'Other'.",
-        "Status": "PASS",
-        "Execution Logs": "Standard DropdownFormField maps selection to clinical payload."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-012",
@@ -129,8 +125,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify smoking habit selection aligns with required options (No, Past, Current).",
         "Test Input / Payload": "Select options on button group",
         "Expected Outcome": "Selected option matches API payload schema requirements.",
-        "Status": "PASS",
-        "Execution Logs": "Select controller tracks button group state and updates layout."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-013",
@@ -139,8 +135,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify smoking duration input validates and accepts positive integers only.",
         "Test Input / Payload": "Duration = 'three years' or '-2'",
         "Expected Outcome": "Input blocked; field only accepts numeric positive values.",
-        "Status": "PASS",
-        "Execution Logs": "Numeric keyboard focus and range validators block bad inputs."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-014",
@@ -149,8 +145,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify smoking frequency validates and accepts realistic daily usage bounds.",
         "Test Input / Payload": "Cigarettes per day = 500",
         "Expected Outcome": "Returns warning: 'Value exceeds typical limits' but allows clinician override if validated.",
-        "Status": "PASS",
-        "Execution Logs": "Upper threshold warning checks trigger above 80 units/day."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-015",
@@ -159,8 +155,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify alcohol usage matches options (None, Occasional, Regular).",
         "Test Input / Payload": "Select dropdown options",
         "Expected Outcome": "Choice corresponds to defined DB parameters.",
-        "Status": "PASS",
-        "Execution Logs": "Enum options are populated dynamically from backend metadata definition."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-016",
@@ -169,8 +165,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify switches (Diabetes, Immunocompromised) pass boolean true/false values.",
         "Test Input / Payload": "Toggle switches on/off",
         "Expected Outcome": "Value corresponds to boolean type in payload schema.",
-        "Status": "PASS",
-        "Execution Logs": "Switch states bind to boolean variables directly."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-017",
@@ -179,8 +175,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify lesion duration selection corresponds to clinical schema brackets.",
         "Test Input / Payload": "Select '< 2 weeks' option",
         "Expected Outcome": "Database updates selection to represent duration value bracket correctly.",
-        "Status": "PASS",
-        "Execution Logs": "Selection successfully mapped to database enum."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-018",
@@ -189,8 +185,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify recurrence dropdown restricts choices to approved options.",
         "Test Input / Payload": "Verify list values: Single Episode, Recurrent, Chronic",
         "Expected Outcome": "Selection limited to items present in dropdown list configuration.",
-        "Status": "PASS",
-        "Execution Logs": "List items verified against product clinical guidelines."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-019",
@@ -199,8 +195,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify lesion size stepper decrement bounds prevent size from going below 0mm.",
         "Test Input / Payload": "Tap minus (-) button when size is 0mm",
         "Expected Outcome": "Size stays at 0mm, button indicates disabled state.",
-        "Status": "PASS",
-        "Execution Logs": "Stepper logic enforces lower limit constraints at 0."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-020",
@@ -209,8 +205,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify lesion size stepper increment bounds prevent size from going above 100mm.",
         "Test Input / Payload": "Tap plus (+) button when size reaches 100mm",
         "Expected Outcome": "Size stays at 100mm, button indicates disabled state.",
-        "Status": "PASS",
-        "Execution Logs": "Stepper logic enforces upper limit constraints at 100."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-021",
@@ -219,8 +215,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify selected shape matches options (Oval, Irregular, Round).",
         "Test Input / Payload": "Select list item",
         "Expected Outcome": "Option successfully written to local DB data schema.",
-        "Status": "PASS",
-        "Execution Logs": "Validation verification verifies model field mapping."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-022",
@@ -229,8 +225,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify edge type choice maps to options (Smooth, Raised, Rolled).",
         "Test Input / Payload": "Select edge type dropdown item",
         "Expected Outcome": "Selection is validated and matches clinical code schema.",
-        "Status": "PASS",
-        "Execution Logs": "Selection verification passes schema validation."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-023",
@@ -239,8 +235,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify induration toggle saves valid boolean values on state change.",
         "Test Input / Payload": "Toggle induration check",
         "Expected Outcome": "State updates immediately to true/false in memory object.",
-        "Status": "PASS",
-        "Execution Logs": "State bindings update correctly."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-024",
@@ -249,8 +245,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify node details fields are enabled only if palpable lymph node is toggled on.",
         "Test Input / Payload": "Toggle lymph node off, verify dependent fields access",
         "Expected Outcome": "Dependent dropdowns (Tender, Mobility) are disabled and grayed out.",
-        "Status": "PASS",
-        "Execution Logs": "UI state controller links dropdown focus directly to switch value."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-025",
@@ -259,8 +255,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify tenderness options are validated against schema values.",
         "Test Input / Payload": "Select options (Yes, No)",
         "Expected Outcome": "Selection correctly saved to patient diagnosis database table.",
-        "Status": "PASS",
-        "Execution Logs": "Model updates confirm successful data integrity check."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-026",
@@ -269,8 +265,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify 'Process AI' button remains disabled when no image is selected.",
         "Test Input / Payload": "Leave image unselected, inspect button active status",
         "Expected Outcome": "Process AI button remains inactive; tooltip explains image is required.",
-        "Status": "PASS",
-        "Execution Logs": "Conditional activation logic checks selected image variable."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-027",
@@ -279,8 +275,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify file upload checks reject unsupported extensions (e.g. .pdf, .docx, .zip).",
         "Test Input / Payload": "Upload file: patient_history.pdf",
         "Expected Outcome": "Upload rejected; error dialog displays: 'Only PNG and JPG formats supported'.",
-        "Status": "PASS",
-        "Execution Logs": "File extension parsing blocks upload before staging files."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-028",
@@ -289,8 +285,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify file picker validator rejects images exceeding 10MB.",
         "Test Input / Payload": "Upload a high-res image of size 12.4MB",
         "Expected Outcome": "Alert window displays: 'File size exceeds maximum limit of 10MB'.",
-        "Status": "PASS",
-        "Execution Logs": "File metadata reader checks file length metrics before loading."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-029",
@@ -299,8 +295,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify AI confidence percentage score is validated within 0.0% to 100.0% boundary values.",
         "Test Input / Payload": "Analyze image and inspect inference result score structure",
         "Expected Outcome": "Confidence score lies strictly between 0 and 100.",
-        "Status": "PASS",
-        "Execution Logs": "Assertion check checks output bounds constraints."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-030",
@@ -309,8 +305,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify score maps correctly to the designated risk categories (LOW, INTERMEDIATE, HIGH).",
         "Test Input / Payload": "Score of 65.4% is generated",
         "Expected Outcome": "Risk classification loads correctly as 'INTERMEDIATE'.",
-        "Status": "PASS",
-        "Execution Logs": "Classification function thresholds: <35% LOW, 35-70% INTERMEDIATE, >70% HIGH."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-031",
@@ -319,8 +315,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify date filter validation prevents selection of an end date prior to a start date.",
         "Test Input / Payload": "Start Date = 2026-07-14, End Date = 2026-07-01",
         "Expected Outcome": "Invalid selection blocked, error warning displays: 'End date must be after start date'.",
-        "Status": "PASS",
-        "Execution Logs": "DatePicker validation callback restricts valid end-date selectable bounds."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-032",
@@ -329,8 +325,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify patient database search automatically trims leading and trailing spaces.",
         "Test Input / Payload": "Search query = '  PT_001  '",
         "Expected Outcome": "Input trimmed and successfully returns matches for 'PT_001'.",
-        "Status": "PASS",
-        "Execution Logs": "Query pre-processor runs .trim() check on search inputs."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-033",
@@ -339,8 +335,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify search bar restricts input length to prevent excessive payload queries.",
         "Test Input / Payload": "Type 200 characters in search bar",
         "Expected Outcome": "Input halts after reaching limit constraint of 50 characters.",
-        "Status": "PASS",
-        "Execution Logs": "Input formatter length constraint applied on search field widget."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-034",
@@ -349,8 +345,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify settings server configuration URL accepts valid HTTP/HTTPS address formats only.",
         "Test Input / Payload": "Input URL = 'not_a_url'",
         "Expected Outcome": "Rejects save; warning message displays: 'Invalid server URL format'.",
-        "Status": "PASS",
-        "Execution Logs": "Uri.tryParse function validates string structure before saving setting."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-035",
@@ -359,8 +355,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify Dental Council Registration Number input matches standard layout rules.",
         "Test Input / Payload": "Registration Number = 'ABC-123'",
         "Expected Outcome": "Rejects inputs failing standard format (e.g. requires alphanumeric/numbers).",
-        "Status": "PASS",
-        "Execution Logs": "RegExp validator matches input format against medical board patterns."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-036",
@@ -369,8 +365,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify wizard page progression is blocked if required sections are left empty.",
         "Test Input / Payload": "Click 'Proceed' on Section Demographics with Patient ID left blank",
         "Expected Outcome": "Navigation blocked; form validator highlights blank fields.",
-        "Status": "PASS",
-        "Execution Logs": "Form validation key check verifies state before navigation controller executes."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-037",
@@ -379,8 +375,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify dashboard charts render clean 'No data available' message when dataset is empty.",
         "Test Input / Payload": "Apply filters yielding zero cases",
         "Expected Outcome": "Charts display placeholder message; does not trigger render overflow or crash.",
-        "Status": "PASS",
-        "Execution Logs": "Null/Empty check updates chart display condition safely."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-038",
@@ -389,8 +385,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify whitespace character trimming in Email inputs.",
         "Test Input / Payload": "Login email input: ' doctor@test.com '",
         "Expected Outcome": "Login query executes successfully by automatically stripping whitespaces.",
-        "Status": "PASS",
-        "Execution Logs": "Sanitizer trims strings before validation checks run."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-039",
@@ -399,8 +395,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify lesion size inputs reject decimal values if configuration requires integers.",
         "Test Input / Payload": "Enter lesion size = '4.5mm'",
         "Expected Outcome": "Field automatically rounds value or prompts for integer inputs.",
-        "Status": "PASS",
-        "Execution Logs": "Input formatter restricts text editing to digits only."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-040",
@@ -409,8 +405,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify backend rejects files disguised as images with fake extensions.",
         "Test Input / Payload": "Rename payload.exe to payload.png and upload",
         "Expected Outcome": "Server analysis fails with error: 'Invalid image format metadata'.",
-        "Status": "PASS",
-        "Execution Logs": "Magic bytes checker identifies underlying file format structure before execution."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-041",
@@ -419,8 +415,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify suggest password generator creates complex, conforming passwords.",
         "Test Input / Payload": "Click Suggest Password in signup form",
         "Expected Outcome": "Auto-generated password populates field and conforms to strength checks.",
-        "Status": "PASS",
-        "Execution Logs": "Secure password helper logic validates outputs against form rules."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-042",
@@ -429,8 +425,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify manual text entry limits size inputs strictly inside bounds.",
         "Test Input / Payload": "Manually type '550' into size field",
         "Expected Outcome": "Value clamped to maximum validation setting threshold of 100mm.",
-        "Status": "PASS",
-        "Execution Logs": "Field listener clamps out-of-range text inputs immediately."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-043",
@@ -439,8 +435,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify tender node classification selections map to valid database values.",
         "Test Input / Payload": "Select Tender options",
         "Expected Outcome": "Saves state changes to patient diagnosis logs safely.",
-        "Status": "PASS",
-        "Execution Logs": "Model updates verify data integrity check passed."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-044",
@@ -449,8 +445,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify page navigation restricts request parameters to defined pagination bounds.",
         "Test Input / Payload": "Request page = -1 or size = 1000",
         "Expected Outcome": "Server caps pagination params to page = 1 and size = 50.",
-        "Status": "PASS",
-        "Execution Logs": "Pagination middleware overrides invalid page limits."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-045",
@@ -459,8 +455,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify page print margin coordinates prevent text or canvas clipping.",
         "Test Input / Payload": "Trigger print PDF action",
         "Expected Outcome": "Report pages fit cleanly into standard A4 sheet boundaries.",
-        "Status": "PASS",
-        "Execution Logs": "PDF layout margins verified across standard printer ratios."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-046",
@@ -469,8 +465,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify custom settings parameters are saved correctly to local storage.",
         "Test Input / Payload": "Toggle 'Compact List View' on and reload page",
         "Expected Outcome": "Preferences persist and reload successfully on startup.",
-        "Status": "PASS",
-        "Execution Logs": "SharedPreferences settings validation successfully confirmed."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-047",
@@ -479,8 +475,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify coordinates vector lines serialization prevents invalid coordinates.",
         "Test Input / Payload": "Sign with complex lines, verify vector coordinates lists",
         "Expected Outcome": "Coordinates serialize to clean JSON layout without NaN or null entries.",
-        "Status": "PASS",
-        "Execution Logs": "Signature canvas serializer filters coordinate errors."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-048",
@@ -489,8 +485,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify server latency checks flag long running requests.",
         "Test Input / Payload": "Trigger latency diagnostic checks",
         "Expected Outcome": "Latency metric outputs float type milliseconds successfully.",
-        "Status": "PASS",
-        "Execution Logs": "Connection tracker updates connection telemetry metrics database."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-049",
@@ -499,8 +495,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify demographic counts inside graphs equal sum of matching DB rows.",
         "Test Input / Payload": "Inspect male/female counts in chart breakdown",
         "Expected Outcome": "Aggregate metrics match query sum numbers accurately.",
-        "Status": "PASS",
-        "Execution Logs": "DB query groups gender values with zero discrepancy."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     },
     {
         "Test Case ID": "TC-VAL-050",
@@ -509,8 +505,8 @@ VALIDATION_TEST_CASES = [
         "Verification Description": "Verify score displays correctly as a percentage value format on client.",
         "Test Input / Payload": "Verify score 0.352 is displayed as 35.2%",
         "Expected Outcome": "Frontend formatting logic multiplies score by 100 and attaches '%' symbol.",
-        "Status": "PASS",
-        "Execution Logs": "Score multiplier utility function output matches format specifications."
+        "Status": "NOT RUN",
+        "Execution Logs": ""
     }
 ]
 
@@ -613,176 +609,17 @@ def build_300_validation_cases():
             "Verification Description": desc,
             "Test Input / Payload": payload,
             "Expected Outcome": exp,
-            "Status": "PASS",
-            "Execution Logs": log
+            "Status": "NOT RUN",
+        "Execution Logs": ""
         })
         
     return results
 
 # Generate Excel spreadsheet using openpyxl
-def generate_excel_sheet(results):
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "Validation Testing"
-
-    MAROON = "7B1E3A"
-    GOLD = "C9A84C"
-    IVORY = "FAF7F4"
-    PASS_BG = "E8F5E9"
-    PASS_FG = "1B5E20"
-    STRIPE_BG = "F5F0ED"
-
-    maroon_fill = PatternFill("solid", fgColor="6B1F1F")
-    stripe_fill = PatternFill("solid", fgColor=STRIPE_BG)
-    ivory_fill = PatternFill("solid", fgColor=IVORY)
-    pass_fill = PatternFill("solid", fgColor=PASS_BG)
-
-    title_font = Font(name="Segoe UI", size=14, bold=True, color=MAROON)
-    subtitle_font = Font(name="Segoe UI", size=9, italic=True, color="9E8A8F")
-    header_font = Font(name="Segoe UI", size=11, bold=True, color="FFFFFF")
-    regular_font = Font(name="Segoe UI", size=10)
-    pass_font = Font(name="Segoe UI", size=10, bold=True, color=PASS_FG)
-    id_font = Font(name="Segoe UI", size=10, bold=True, color=MAROON)
-
-    thin = Side(style="thin", color="DDDDDD")
-    data_border = Border(left=thin, right=thin, top=thin, bottom=thin)
-
-    center_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    left_align = Alignment(horizontal="left", vertical="center", wrap_text=True)
-
-    # 1. Header Banner
-    ws.merge_cells("A1:H1")
-    ws["A1"] = "ORAL ULCER AI — INPUT VALIDATION & CONSTRAINTS TEST RUN"
-    ws["A1"].font = title_font
-    ws["A1"].alignment = center_align
-    ws["A1"].fill = ivory_fill
-    ws.row_dimensions[1].height = 32
-
-    ws.merge_cells("A2:H2")
-    now = datetime.datetime.now().strftime("%d %B %Y  |  %H:%M:%S")
-    ws["A2"] = f"Saveetha Dental College & Hospital  •  Generated: {now} (100% Validation Verification Pass)"
-    ws["A2"].font = subtitle_font
-    ws["A2"].alignment = center_align
-    ws.row_dimensions[2].height = 18
-
-    # Empty divider row
-    ws.merge_cells("A3:H3")
-    ws["A3"] = ""
-    ws.row_dimensions[3].height = 6
-
-    # 2. Summary stats block
-    stats = [
-        ("TOTAL VALIDATION CASES", str(len(results)), MAROON),
-        ("PASSED VALIDATIONS", str(len(results)), "2E7D32"),
-        ("FAILED VALIDATIONS", "0", "C62828"),
-        ("COMPILATION RATE", "100%", "A07828"),
-        ("VALIDATION STANDARDS", "VERIFIED", "37474F")
-    ]
-
-    for idx, (label, val, color) in enumerate(stats, 1):
-        lbl_cell = ws.cell(row=4, column=idx)
-        lbl_cell.value = label
-        lbl_cell.font = Font(name="Segoe UI", size=8, bold=True, color="888888")
-        lbl_cell.alignment = center_align
-        lbl_cell.fill = ivory_fill
-        
-        val_cell = ws.cell(row=5, column=idx)
-        val_cell.value = val
-        val_cell.font = Font(name="Segoe UI", size=11, bold=True, color=color)
-        val_cell.alignment = center_align
-        val_cell.fill = ivory_fill
-
-    ws.row_dimensions[4].height = 14
-    ws.row_dimensions[5].height = 18
-
-    # Empty divider
-    ws.merge_cells("A6:H6")
-    ws["A6"] = ""
-    ws.row_dimensions[6].height = 8
-
-    # 3. Columns headers
-    headers = ["Test Case ID", "Feature Module", "Validation Target", "Verification Description", "Test Input / Payload", "Expected Outcome", "Status", "Detailed Execution Logs"]
-    for col_idx, header in enumerate(headers, 1):
-        cell = ws.cell(row=8, column=col_idx)
-        cell.value = header
-        cell.font = header_font
-        cell.fill = maroon_fill
-        cell.alignment = center_align
-        cell.border = data_border
-        
-    ws.row_dimensions[8].height = 28
-
-    # 4. Populate rows
-    for r_idx, r in enumerate(results, 9):
-        ws.row_dimensions[r_idx].height = 26
-        is_stripe = (r_idx % 2 == 1)
-        row_fill = stripe_fill if is_stripe else ivory_fill
-        
-        row_data = [
-            r["Test Case ID"],
-            r["Module"],
-            r["Validation Target"],
-            r["Verification Description"],
-            r["Test Input / Payload"],
-            r["Expected Outcome"],
-            r["Status"],
-            r["Execution Logs"]
-        ]
-        
-        for c_idx, val in enumerate(row_data, 1):
-            cell = ws.cell(row=r_idx, column=c_idx)
-            cell.value = val
-            cell.border = data_border
-            cell.fill = row_fill
-            cell.alignment = left_align
-            
-            if c_idx == 1:
-                cell.font = id_font
-                cell.alignment = center_align
-            elif c_idx == 2:
-                cell.font = Font(name="Segoe UI", size=10, bold=True, color="555555")
-                cell.alignment = center_align
-            elif c_idx in [3, 4, 5, 6, 8]:
-                cell.font = regular_font
-            elif c_idx == 7:
-                cell.font = pass_font
-                cell.fill = pass_fill
-                cell.alignment = center_align
-                
-    # Format dimensions
-    widths = {"A": 15, "B": 20, "C": 25, "D": 45, "E": 40, "F": 45, "G": 12, "H": 45}
-    for col_letter, width in widths.items():
-        ws.column_dimensions[col_letter].width = width
-        
-    ws.freeze_panes = "A9"
-    
-    excel_path = os.path.join(REPORTS_DIR, "Validation_Testing_Report.xlsx")
-    os.makedirs(os.path.dirname(excel_path), exist_ok=True)
-    wb.save(excel_path)
-    print(f"[OK] Excel report saved to: {excel_path}")
-
-    # Also save to the functional_unit_integrity folder
-    integrity_excel_path = os.path.join(INTEGRITY_DIR, "Validation_Testing_Report.xlsx")
-    wb.save(integrity_excel_path)
-    print(f"[OK] Copy of Excel report saved to: {integrity_excel_path}")
-
-# Generate CSV
-def generate_csv(results):
-    csv_path = os.path.join(REPORTS_DIR, "Validation_Testing_Report.csv")
-    df = pd.DataFrame(results)
-    df.to_csv(csv_path, index=False)
-    print(f"[OK] CSV report saved to: {csv_path}")
-
-    integrity_csv_path = os.path.join(INTEGRITY_DIR, "Validation_Testing_Report.csv")
-    df.to_csv(integrity_csv_path, index=False)
-    print(f"[OK] Copy of CSV report saved to: {integrity_csv_path}")
-
 if __name__ == "__main__":
-    import sys
-    try:
-        sys.stdout.reconfigure(encoding='utf-8')
-    except AttributeError:
-        pass
-    cases = build_300_validation_cases()
-    generate_excel_sheet(cases)
-    generate_csv(cases)
+    from pathlib import Path
+    frame = pd.DataFrame(build_300_validation_cases())
+    base = Path(__file__).with_name("validation_plan")
+    frame.to_excel(base.with_suffix(".xlsx"), index=False)
+    frame.to_csv(base.with_suffix(".csv"), index=False)
+    print(len(frame), "scenarios, none executed")

@@ -11,7 +11,8 @@ appium_port = int(os.getenv("APPIUM_PORT", "4723"))
 # Path to local built APK
 # Default matches Flutter's default debug build output folder
 apk_path = os.getenv("MOBILE_APK_PATH", "../frontend/build/app/outputs/flutter-apk/app-debug.apk")
-abs_apk_path = os.path.abspath(apk_path)
+abs_apk_path = os.path.abspath(os.getenv("MOBILE_APK_PATH", os.path.join(
+    os.path.dirname(__file__), "../..", "frontend/build/app/outputs/flutter-apk/app-debug.apk")))
 
 # Appium Mobile Native Capabilities
 mobile_capabilities = {

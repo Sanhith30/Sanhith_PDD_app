@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../db/local_db.dart';
 
 class RiskResult {
+  final bool saved;
   final double score;          // Combined score (0-100)
   final double clinicalScore;  // Clinical only
   final double visualScore;    // Image only
@@ -17,6 +17,7 @@ class RiskResult {
   final String? serverImagePath;
 
   const RiskResult({
+    this.saved = false,
     required this.score,
     required this.clinicalScore,
     required this.visualScore,
@@ -43,7 +44,7 @@ class RiskResult {
 }
 
 class RiskScorer {
-  // 🏠 LOCAL MODE (College Submission Ready)
+  // Configured backend endpoint.
   static String get apiUrl => '${LocalDb.baseUrl}/predict';
 
   static Future<RiskResult> predictFull({
@@ -56,9 +57,7 @@ class RiskScorer {
     final uri = Uri.parse('${LocalDb.baseUrl}/predict_full');
     final request = http.MultipartRequest('POST', uri);
 
-    request.headers.addAll({
-      'Bypass-Tunnel-Reminder': 'true',
-    });
+    request.headers.addAll(LocalDb.instance.headers..remove('Content-Type'));
 
     request.fields['case_id'] = caseId.toString();
     request.fields['clinical_json'] = jsonEncode(clinicalData);
@@ -87,37 +86,40 @@ class RiskScorer {
       }
     }
 
-    try {
-      final streamedResponse = await request.send().timeout(const Duration(seconds: 120));
-      final response = await http.Response.fromStream(streamedResponse);
+    final streamedResponse = await request.send().timeout(const Duration(seconds: 120));
+    final response = await http.Response.fromStream(streamedResponse);
 
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return RiskResult(
-          score: (data['finalRiskScore'] as num?)?.toDouble() ?? 0.0,
-          clinicalScore: (data['clinicalRiskScore'] as num?)?.toDouble() ?? 0.0,
-          visualScore: (data['visualRiskScore'] as num?)?.toDouble() ?? 0.0,
-          category: data['riskCategory']?.toString() ?? 'Pending',
-          recommendation: data['biopsyRecommendation']?.toString() ?? '',
-          confidence: data['confidence']?.toString() ?? '',
-          explanation: List<String>.from(data['riskExplanation'] ?? []),
-          suggestions: List<String>.from(data['clinicalSuggestions'] ?? []),
-          serverImagePath: data['serverImagePath']?.toString(),
-        );
-      } else {
-        throw Exception('Server error: ${response.statusCode}');
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      for (final key in ['finalRiskScore', 'clinicalRiskScore', 'visualRiskScore']) {
+        final value = data[key];
+        if (value is! num || !value.isFinite || value < 0 || value > 100) {
+          throw const FormatException('Incomplete assessment');
+        }
       }
-    } catch (e) {
+      if (data['success'] != true ||
+          !['Low Risk', 'Intermediate Risk', 'High Risk'].contains(data['riskCategory']) ||
+          (data['serverImagePath'] as String? ?? '').isEmpty) {
+        throw const FormatException('Incomplete assessment');
+      }
       return RiskResult(
-        score: 0.0,
-        clinicalScore: 0.0,
-        visualScore: 0.0,
-        category: 'ERROR',
-        recommendation: 'Failed to connect for multi-modal analysis: $e',
-        confidence: 'N/A',
-        explanation: ['Connection Error'],
-        suggestions: ['Check server connection'],
+        saved: data['saved'] == true,
+        score: (data['finalRiskScore'] as num?)?.toDouble() ?? 0.0,
+        clinicalScore: (data['clinicalRiskScore'] as num?)?.toDouble() ?? 0.0,
+        visualScore: (data['visualRiskScore'] as num?)?.toDouble() ?? 0.0,
+        category: data['riskCategory']?.toString() ?? 'Pending',
+        recommendation: data['biopsyRecommendation']?.toString() ?? '',
+        confidence: data['confidence']?.toString() ?? '',
+        explanation: List<String>.from(data['riskExplanation'] ?? []),
+        suggestions: List<String>.from(data['clinicalSuggestions'] ?? []),
+        serverImagePath: data['serverImagePath']?.toString(),
       );
+    } else {
+      if ([409, 413, 422, 503].contains(response.statusCode)) {
+        final detail = jsonDecode(response.body)['detail'];
+        if (detail is String) throw Exception(detail);
+      }
+      throw Exception('Server error: ${response.statusCode}');
     }
   }
 
@@ -170,29 +172,16 @@ class RiskScorer {
       "paraesthesia": paraesthesia ? 1 : 0, "weight_loss": weightLoss ? 1 : 0, "fever": fever ? 1 : 0,
     };
 
-    try {
-      final response = await http.post(
-        Uri.parse(apiUrl),
-        headers: {'Content-Type': 'application/json', 'Bypass-Tunnel-Reminder': 'true'},
-        body: jsonEncode(payload),
-      );
+    final response = await http.post(
+      Uri.parse(apiUrl),
+      headers: LocalDb.instance.headers,
+      body: jsonEncode(payload),
+    );
 
-      if (response.statusCode == 200) {
-        return RiskResult.fromJson(jsonDecode(response.body));
-      } else {
-        throw Exception('API error: ${response.statusCode}');
-      }
-    } catch (e) {
-      return RiskResult(
-        score: 0.0,
-        clinicalScore: 0.0,
-        visualScore: 0.0,
-        category: 'ERROR',
-        recommendation: 'Connection Error',
-        confidence: 'N/A',
-        explanation: ['Error: $e'],
-        suggestions: ['Check server'],
-      );
+    if (response.statusCode == 200) {
+      return RiskResult.fromJson(jsonDecode(response.body));
+    } else {
+      throw Exception('API error: ${response.statusCode}');
     }
   }
 }

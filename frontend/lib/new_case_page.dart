@@ -1,17 +1,15 @@
+import 'design.dart';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:path/path.dart' as p;
 import 'db/local_db.dart';
 import 'db/session.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'consent_check.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  NEW CASE PAGE  —  "Surgical Luxury" design system
+//  NEW CASE PAGE  ·  "Surgical Luxury" design system
 //  ✅ On patient search: auto-fills ALL previous clinical data
 //  ✅ On submit: saves all clinical data back to patients collection
 //  ✅ New patient: clean blank form
@@ -25,17 +23,6 @@ class NewCasePage extends StatefulWidget {
 }
 
 class _NewCasePageState extends State<NewCasePage> {
-
-  // ── Palette ───────────────────────────────────────────────────────────────
-  static const Color _bg      = Color(0xFFFAF7F4);
-  static const Color _surface = Color(0xFFFFFFFF);
-  static const Color _maroon  = Color(0xFF7B1E3A);
-  static const Color _maroonD = Color(0xFF5C1028);
-  static const Color _gold    = Color(0xFFC9A84C);
-  static const Color _muted   = Color(0xFF9E8A8F);
-  static const Color _border  = Color(0xFFE8DDD8);
-  static const Color _text    = Color(0xFF1E0A10);
-  static const Color _riskRed = Color(0xFFB71C1C);
 
   // ── Controllers ───────────────────────────────────────────────────────────
   final _idController        = TextEditingController();
@@ -96,7 +83,7 @@ class _NewCasePageState extends State<NewCasePage> {
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  //  SEARCH PATIENT — loads ALL previous clinical data
+  //  SEARCH PATIENT · loads ALL previous clinical data
   // ══════════════════════════════════════════════════════════════════════════
 
   Future<void> _searchPatient() async {
@@ -170,14 +157,14 @@ class _NewCasePageState extends State<NewCasePage> {
         setState(() => _patientFound = true);
         _showSnackBar(
           clinical.isNotEmpty
-              ? "✅ Returning patient — all previous data loaded"
-              : "✅ Patient found — please fill clinical details",
+              ? "Previous findings loaded. Check them before continuing."
+              : "Patient found. Enter the clinical findings.",
           isSuccess: true,
         );
       } else {
         _clearAllFields();
         setState(() => _patientFound = false);
-        _showSnackBar("New patient — please fill in all details.");
+        _showSnackBar("No matching patient. Enter the patient details.");
       }
     } catch (e) {
       _showSnackBar("Error searching patient: $e");
@@ -187,16 +174,17 @@ class _NewCasePageState extends State<NewCasePage> {
   }
 
   Widget _buildPatientImage() {
+    final palette = context.palette;
     if (profilePhotoUrl.isEmpty) {
       return Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(Icons.camera_alt_outlined,
-              color: _muted.withOpacity(0.6), size: 22),
+              color: palette.secondary, size: 22),
           const SizedBox(height: 4),
           Text("Photo",
               style: TextStyle(
-                color: _muted.withOpacity(0.6),
+                color: palette.secondary,
                 fontSize: 9.5, fontWeight: FontWeight.w500,
               )),
         ],
@@ -216,14 +204,14 @@ class _NewCasePageState extends State<NewCasePage> {
         errorBuilder: (context, error, stackTrace) => Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.broken_image, color: _muted.withOpacity(0.6), size: 22),
+            Icon(Icons.broken_image, color: palette.secondary, size: 22),
             const SizedBox(height: 4),
-            Text("Error", style: TextStyle(color: _muted.withOpacity(0.6), fontSize: 9.5)),
+            Text("Error", style: TextStyle(color: palette.secondary, fontSize: 9.5)),
           ],
         ),
         loadingBuilder: (context, child, loadingProgress) {
           if (loadingProgress == null) return child;
-          return const Center(child: CircularProgressIndicator(color: _maroon, strokeWidth: 1.5));
+          return Center(child: EqualizerBars(color: palette.brand, semanticsLabel: 'Loading photo'));
         },
       );
     } else if (!kIsWeb && File(profilePhotoUrl).existsSync()) {
@@ -238,11 +226,11 @@ class _NewCasePageState extends State<NewCasePage> {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(Icons.camera_alt_outlined,
-              color: _muted.withOpacity(0.6), size: 22),
+              color: palette.secondary, size: 22),
           const SizedBox(height: 4),
           Text("Photo",
               style: TextStyle(
-                color: _muted.withOpacity(0.6),
+                color: palette.secondary,
                 fontSize: 9.5, fontWeight: FontWeight.w500,
               )),
         ],
@@ -251,6 +239,8 @@ class _NewCasePageState extends State<NewCasePage> {
   }
 
   Future<void> _pickProfilePhoto() async {
+    final approved = await confirmScreeningConsent(context, portrait:true);
+    if (!mounted || !approved) return;
     final picker = ImagePicker();
     final pickedFile = await picker.pickImage(
       source: ImageSource.camera,
@@ -259,21 +249,8 @@ class _NewCasePageState extends State<NewCasePage> {
     );
 
     if (pickedFile != null) {
-      String? dest;
-      Uint8List? imageBytes;
-      if (kIsWeb) {
-        imageBytes = await pickedFile.readAsBytes();
-        _showSnackBar("Profile photo captured", isSuccess: true);
-      } else {
-        final Directory appDocDir = await getApplicationDocumentsDirectory();
-        dest = p.join(appDocDir.path, "profile_${DateTime.now().millisecondsSinceEpoch}_${p.basename(pickedFile.path)}");
-        await File(pickedFile.path).copy(dest);
-        setState(() {
-          profilePhotoUrl = dest!;
-        });
-        _showSnackBar("Profile photo captured locally", isSuccess: true);
-      }
-
+      if (!mounted) return;
+      final imageBytes = kIsWeb ? await pickedFile.readAsBytes() : null;
       final String pid = _idController.text.trim().isEmpty ? "temp" : _idController.text.trim();
       final String? serverPath = await LocalDb.instance.uploadPatientPhoto(
         patientId: pid,
@@ -282,11 +259,14 @@ class _NewCasePageState extends State<NewCasePage> {
         fileName: kIsWeb ? pickedFile.name : null,
       );
 
+      if (!mounted) return;
       if (serverPath != null && serverPath.isNotEmpty) {
         setState(() {
           profilePhotoUrl = serverPath;
         });
         _showSnackBar("Profile photo uploaded to server", isSuccess: true);
+      } else if (mounted) {
+        _showSnackBar("Photo upload failed. Please retry.");
       }
     }
   }
@@ -329,28 +309,44 @@ class _NewCasePageState extends State<NewCasePage> {
   }
 
   // ══════════════════════════════════════════════════════════════════════════
-  //  SUBMIT CASE — saves clinical data back to patients collection too
+  //  SUBMIT CASE · saves clinical data back to patients collection too
   // ══════════════════════════════════════════════════════════════════════════
 
   Future<void> _submitCase() async {
-    if (_idController.text.isEmpty ||
-        _nameController.text.isEmpty ||
-        _ageController.text.isEmpty) {
+    if (_idController.text.trim().isEmpty ||
+        _nameController.text.trim().isEmpty ||
+        _ageController.text.trim().isEmpty) {
       _showSnackBar("Please complete all Patient Identification fields");
+      return;
+    }
+    final identifier = _idController.text.trim();
+    if (identifier.length > 80 || identifier == '.' || identifier == '..' ||
+        RegExp(r'[/\\?#<>\x00-\x1f\x7f]').hasMatch(identifier)) {
+      _showSnackBar("Use a patient ID without slashes or URL symbols.");
+      return;
+    }
+    if (_nameController.text.trim().length > 160 || RegExp(r'[<>\x00-\x1f\x7f]').hasMatch(_nameController.text)) {
+      _showSnackBar("Check the patient name and remove special markup.");
+      return;
+    }
+    final age = int.tryParse(_ageController.text.trim());
+    if (age == null || age <= 0 || age > 130) {
+      _showSnackBar("Please enter a valid patient age");
+      return;
+    }
+    if (anatomicalSite == "Select anatomical site" || anatomicalSite.trim().isEmpty) {
+      _showSnackBar("Please select an anatomical site");
+      return;
+    }
+    if (edgeType == "Select edge type" || edgeType.trim().isEmpty) {
+      _showSnackBar("Please select an edge type");
       return;
     }
     setState(() => _isSubmitting = true);
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final requireConsent = prefs.getBool('pref_require_consent') ?? false;
-      if (requireConsent) {
-        final consentAccepted = await _showConsentDialog();
-        if (!consentAccepted) {
-          setState(() => _isSubmitting = false);
-          return;
-        }
-      }
+      final approved = await confirmScreeningConsent(context);
+      if (!mounted || !approved) return;
 
       final String doctorId = Session.instance.doctorId;
 
@@ -400,7 +396,7 @@ class _NewCasePageState extends State<NewCasePage> {
       await LocalDb.instance.savePatient(
         patientId:    _idController.text.trim(),
         name:         _nameController.text.trim(),
-        age:          int.tryParse(_ageController.text.trim()) ?? 0,
+        age:          age,
         sex:          sex,
         photoPath:    profilePhotoUrl,
         clinicalData: clinicalData,
@@ -425,86 +421,6 @@ class _NewCasePageState extends State<NewCasePage> {
     }
   }
 
-  Future<bool> _showConsentDialog() async {
-    bool informed = false;
-    bool photoConsent = false;
-    bool researchSharing = false;
-
-    final result = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          return AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            backgroundColor: const Color(0xFFFAF7F4),
-            title: const Row(
-              children: [
-                Icon(Icons.assignment_turned_in_outlined, color: Color(0xFF7B1E3A)),
-                SizedBox(width: 10),
-                Text('Digital Consent Agreement', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E0A10))),
-              ],
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Please confirm that the patient has provided explicit verbal and digital consent before proceeding with visual AI analysis:',
-                  style: TextStyle(fontSize: 12.5, color: Color(0xFF1E0A10)),
-                ),
-                const SizedBox(height: 16),
-                CheckboxListTile(
-                  title: const Text('Patient informed of clinical photography and screening', style: TextStyle(fontSize: 12, color: Color(0xFF1E0A10))),
-                  value: informed,
-                  activeColor: const Color(0xFF7B1E3A),
-                  onChanged: (val) => setDialogState(() => informed = val ?? false),
-                  controlAffinity: ListTileControlAffinity.leading,
-                  contentPadding: EdgeInsets.zero,
-                ),
-                CheckboxListTile(
-                  title: const Text('Patient consents to visual AI risk classification', style: TextStyle(fontSize: 12, color: Color(0xFF1E0A10))),
-                  value: photoConsent,
-                  activeColor: const Color(0xFF7B1E3A),
-                  onChanged: (val) => setDialogState(() => photoConsent = val ?? false),
-                  controlAffinity: ListTileControlAffinity.leading,
-                  contentPadding: EdgeInsets.zero,
-                ),
-                CheckboxListTile(
-                  title: const Text('Anonymized clinical data sharing for academic research', style: TextStyle(fontSize: 12, color: Color(0xFF1E0A10))),
-                  value: researchSharing,
-                  activeColor: const Color(0xFF7B1E3A),
-                  onChanged: (val) => setDialogState(() => researchSharing = val ?? false),
-                  controlAffinity: ListTileControlAffinity.leading,
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Cancel', style: TextStyle(color: Color(0xFF9E8A8F))),
-              ),
-              TextButton(
-                onPressed: (informed && photoConsent) 
-                    ? () => Navigator.pop(ctx, true)
-                    : null,
-                child: Text(
-                  'Accept & Continue',
-                  style: TextStyle(
-                    color: (informed && photoConsent) ? const Color(0xFF7B1E3A) : const Color(0xFF9E8A8F),
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ],
-          );
-        }
-      ),
-    );
-    return result ?? false;
-  }
-
   void _showSnackBar(String message, {bool isSuccess = false}) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Row(children: [
@@ -520,7 +436,7 @@ class _NewCasePageState extends State<NewCasePage> {
                   fontSize: 13, color: Colors.white))),
       ]),
       backgroundColor:
-          isSuccess ? const Color(0xFF2E7D32) : _maroon,
+          isSuccess ? Sentry.low : Sentry.brand,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10)),
@@ -536,13 +452,13 @@ class _NewCasePageState extends State<NewCasePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: context.palette.paper,
       body: Column(
         children: [
           _buildHeader(context),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 14),
               children: [
                 // Returning patient banner
                 if (_patientFound) ...[
@@ -590,39 +506,40 @@ class _NewCasePageState extends State<NewCasePage> {
 
   // ── Returning patient banner ──────────────────────────────────────────────
   Widget _buildReturnPatientBanner() {
+    final palette = context.palette;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: const Color(0xFFE8F5E9),
+        color: palette.lowSurface,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-            color: const Color(0xFF2E7D32).withOpacity(0.3), width: 1),
+            color: palette.low.withAlpha((255 * 0.3).round()), width: 1),
       ),
       child: Row(children: [
         Container(
           width: 32, height: 32,
           decoration: BoxDecoration(
-            color: const Color(0xFF2E7D32).withOpacity(0.12),
+            color: palette.low.withAlpha((255 * 0.12).round()),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: const Icon(Icons.person_search_rounded,
-              color: Color(0xFF2E7D32), size: 17),
+          child: Icon(Icons.person_search_rounded,
+              color: palette.tone(const Color(0xFF2E7D32), palette.low), size: 17),
         ),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text("Returning Patient",
+              Text("Returning Patient",
                   style: TextStyle(
-                    color: Color(0xFF1B5E20), fontSize: 12.5,
+                    color: palette.tone(const Color(0xFF1B5E20), palette.low), fontSize: 12.5,
                     fontWeight: FontWeight.w700,
                   )),
               Text(
-                "All previous medical data loaded — review and update if needed",
+                "Review the previous findings and update them as needed.",
                 style: TextStyle(
-                  color: const Color(0xFF2E7D32).withOpacity(0.8),
-                  fontSize: 11),
+                  color: palette.low.withAlpha((255 * 0.8).round()),
+                  fontSize: 12),
               ),
             ],
           ),
@@ -632,77 +549,21 @@ class _NewCasePageState extends State<NewCasePage> {
   }
 
   // ── Header ────────────────────────────────────────────────────────────────
-  Widget _buildHeader(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [_maroonD, _maroon],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.only(
-          bottomLeft:  Radius.circular(28),
-          bottomRight: Radius.circular(28),
-        ),
-      ),
-      child: SafeArea(
-        bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 16, 20),
-          child: Row(children: [
-            IconButton(
-              onPressed: () => Navigator.pop(context),
-              icon: const Icon(Icons.arrow_back_ios_new_rounded,
-                  color: Colors.white, size: 18),
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text("New Case Assessment",
-                      style: TextStyle(
-                        color: Colors.white, fontSize: 17,
-                        fontWeight: FontWeight.w600, letterSpacing: 0.3,
-                      )),
-                  Text("Complete all sections before proceeding",
-                      style: TextStyle(
-                        color: Colors.white.withOpacity(0.60),
-                        fontSize: 11.5, letterSpacing: 0.2,
-                      )),
-                ],
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.12),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                    color: _gold.withOpacity(0.35), width: 1),
-              ),
-              child: Text("4 Sections",
-                  style: TextStyle(
-                    color: _gold.withOpacity(0.90), fontSize: 10,
-                    fontWeight: FontWeight.w700, letterSpacing: 1.0,
-                  )),
-            ),
-          ]),
-        ),
-      ),
-    );
-  }
+  Widget _buildHeader(BuildContext context) => const WorkflowHeader(
+    title: 'New Case Assessment',
+    detail: 'Enter the patient details and clinical findings.',
+    step: 1,
+  );
 
-  // ── Patient ID card ───────────────────────────────────────────────────────
   Widget _buildPatientIdCard() {
+    final palette = context.palette;
     return _buildCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildCardHeader(
             title: "Patient Identification",
-            subtitle: "Search existing or enter new patient",
+            subtitle: "Search by ID or add a new patient",
             icon: Icons.badge_outlined,
             step: "ID",
           ),
@@ -717,9 +578,9 @@ class _NewCasePageState extends State<NewCasePage> {
                 child: Container(
                   width: 68, height: 68,
                   decoration: BoxDecoration(
-                    color: _maroon.withOpacity(0.06),
+                    color: palette.brand.withAlpha((255 * 0.06).round()),
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: _border, width: 1.2),
+                    border: Border.all(color: palette.line, width: 1.2),
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(14),
@@ -739,13 +600,11 @@ class _NewCasePageState extends State<NewCasePage> {
                       controller: _idController,
                       hint: "e.g. PT001",
                       suffix: _isSearching
-                          ? const Padding(
+                          ? Padding(
                               padding: EdgeInsets.all(12),
                               child: SizedBox(
                                 width: 18, height: 18,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: _maroon)))
+                                child: EqualizerBars(color: palette.brand, semanticsLabel: 'Looking up patient')))
                           : GestureDetector(
                               onTap: _searchPatient,
                               child: Container(
@@ -753,12 +612,12 @@ class _NewCasePageState extends State<NewCasePage> {
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 10, vertical: 6),
                                 decoration: BoxDecoration(
-                                  color: _maroon,
+                                  color: palette.action,
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: const Text("Search",
                                     style: TextStyle(
-                                      color: Colors.white, fontSize: 11,
+                                      color: Colors.white, fontSize: 12,
                                       fontWeight: FontWeight.w600,
                                     )),
                               ),
@@ -825,36 +684,39 @@ class _NewCasePageState extends State<NewCasePage> {
       child: Theme(
         data: Theme.of(context).copyWith(
           dividerColor: Colors.transparent,
-          splashColor: _maroon.withOpacity(0.04),
+          splashColor: context.palette.brand.withAlpha((255 * 0.04).round()),
         ),
         child: ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+          expandedAlignment: Alignment.topLeft,
+          shape: const RoundedRectangleBorder(borderRadius: Sentry.panelRadius),
+          collapsedShape: const RoundedRectangleBorder(borderRadius: Sentry.panelRadius),
           leading: Container(
             width: 36, height: 36,
             decoration: BoxDecoration(
-              color: _maroon.withOpacity(0.08),
+              color: context.palette.brand.withAlpha((255 * 0.08).round()),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(icon, color: _maroon, size: 18),
+            child: Icon(icon, color: context.palette.brand, size: 18),
           ),
           title: Text(title,
-              style: const TextStyle(
-                color: _text, fontSize: 13.5,
-                fontWeight: FontWeight.w600, letterSpacing: 0.1,
+              style: TextStyle(
+                color: context.palette.ink, fontSize: 15,
+                fontWeight: FontWeight.w600, letterSpacing: -.15,
               )),
           trailing: Container(
             padding: const EdgeInsets.symmetric(
                 horizontal: 8, vertical: 4),
             decoration: BoxDecoration(
-              color: _maroon.withOpacity(0.07),
+              color: context.palette.brand.withAlpha((255 * 0.07).round()),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Text(step,
-                style: const TextStyle(
-                  color: _maroon, fontSize: 10,
+                style: TextStyle(
+                  color: context.palette.brand, fontSize: 12,
                   fontWeight: FontWeight.w700, letterSpacing: 0.5,
                 )),
           ),
-          tilePadding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           children: children,
         ),
@@ -961,16 +823,16 @@ class _NewCasePageState extends State<NewCasePage> {
     Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFFF7F3F0),
+        color: context.palette.field,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _border),
+        border: Border.all(color: context.palette.line),
       ),
       child: Row(children: [
-        const Icon(Icons.straighten_rounded, size: 16, color: _muted),
+        Icon(Icons.straighten_rounded, size: 16, color: context.palette.secondary),
         const SizedBox(width: 10),
         Text("Lesion Size",
             style: TextStyle(
-              color: _text.withOpacity(0.8), fontSize: 13,
+              color: context.palette.ink.withAlpha((255 * 0.8).round()), fontSize: 13,
               fontWeight: FontWeight.w500)),
         const Spacer(),
         Semantics(
@@ -982,10 +844,10 @@ class _NewCasePageState extends State<NewCasePage> {
             child: Container(
               width: 32, height: 32,
               decoration: BoxDecoration(
-                color: _border,
+                color: context.palette.line,
                 borderRadius: BorderRadius.circular(8)),
-              child: const Icon(Icons.remove_rounded,
-                  size: 16, color: _text),
+              child: Icon(Icons.remove_rounded,
+                  size: 16, color: context.palette.ink),
             ),
           ),
         ),
@@ -993,8 +855,8 @@ class _NewCasePageState extends State<NewCasePage> {
           width: 56,
           child: Center(
             child: Text("$lesionSize mm",
-                style: const TextStyle(
-                  color: _text, fontSize: 14,
+                style: TextStyle(
+                  color: context.palette.ink, fontSize: 14,
                   fontWeight: FontWeight.w700)),
           ),
         ),
@@ -1006,7 +868,7 @@ class _NewCasePageState extends State<NewCasePage> {
             child: Container(
               width: 32, height: 32,
               decoration: BoxDecoration(
-                color: _maroon,
+                color: context.palette.action,
                 borderRadius: BorderRadius.circular(8)),
               child: const Icon(Icons.add_rounded,
                   size: 16, color: Colors.white),
@@ -1066,16 +928,7 @@ class _NewCasePageState extends State<NewCasePage> {
   Widget _buildCard({required Widget child, EdgeInsets? padding}) {
     return Container(
       padding: padding ?? const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _border, width: 1),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.04),
-            blurRadius: 12, offset: const Offset(0, 3)),
-        ],
-      ),
+      decoration: context.palette.panel,
       child: child,
     );
   }
@@ -1090,10 +943,10 @@ class _NewCasePageState extends State<NewCasePage> {
       Container(
         width: 38, height: 38,
         decoration: BoxDecoration(
-          color: _maroon.withOpacity(0.08),
+          color: context.palette.brand.withAlpha((255 * 0.08).round()),
           borderRadius: BorderRadius.circular(10),
         ),
-        child: Icon(icon, color: _maroon, size: 18),
+        child: Icon(icon, color: context.palette.brand, size: 18),
       ),
       const SizedBox(width: 12),
       Expanded(
@@ -1101,12 +954,12 @@ class _NewCasePageState extends State<NewCasePage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(title,
-                style: const TextStyle(
-                  color: _text, fontSize: 14,
+                style: TextStyle(
+                  color: context.palette.ink, fontSize: 14,
                   fontWeight: FontWeight.w600)),
             Text(subtitle,
                 style: TextStyle(
-                    color: _muted, fontSize: 11.5)),
+                    color: context.palette.secondary, fontSize: 12)),
           ],
         ),
       ),
@@ -1114,12 +967,12 @@ class _NewCasePageState extends State<NewCasePage> {
         padding: const EdgeInsets.symmetric(
             horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          color: _maroon.withOpacity(0.07),
+          color: context.palette.brand.withAlpha((255 * 0.07).round()),
           borderRadius: BorderRadius.circular(8),
         ),
         child: Text(step,
-            style: const TextStyle(
-              color: _maroon, fontSize: 10,
+            style: TextStyle(
+              color: context.palette.brand, fontSize: 12,
               fontWeight: FontWeight.w700, letterSpacing: 0.5,
             )),
       ),
@@ -1129,8 +982,8 @@ class _NewCasePageState extends State<NewCasePage> {
   Widget _fieldLabel(String text) => Padding(
     padding: const EdgeInsets.only(bottom: 6, top: 2),
     child: Text(text,
-        style: const TextStyle(
-          color: _text, fontSize: 12,
+        style: TextStyle(
+          color: context.palette.ink, fontSize: 12,
           fontWeight: FontWeight.w600, letterSpacing: 0.2,
         )),
   );
@@ -1144,21 +997,21 @@ class _NewCasePageState extends State<NewCasePage> {
   }) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFFF7F3F0),
+        color: context.palette.field,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _border),
+        border: Border.all(color: context.palette.line),
       ),
       child: TextField(
         controller: controller,
         keyboardType: keyboardType,
         onSubmitted: onSubmit,
-        style: const TextStyle(
-            color: _text, fontSize: 14,
+        style: TextStyle(
+            color: context.palette.ink, fontSize: 14,
             fontWeight: FontWeight.w400),
         decoration: InputDecoration(
           hintText: hint,
           hintStyle: TextStyle(
-              color: _muted.withOpacity(0.55), fontSize: 13.5),
+              color: context.palette.secondary, fontSize: 13.5),
           suffixIcon: suffix,
           border: InputBorder.none,
           contentPadding: const EdgeInsets.symmetric(
@@ -1177,9 +1030,9 @@ class _NewCasePageState extends State<NewCasePage> {
   }) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFFF7F3F0),
+        color: context.palette.field,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _border),
+        border: Border.all(color: context.palette.line),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: DropdownButtonHideUnderline(
@@ -1188,20 +1041,20 @@ class _NewCasePageState extends State<NewCasePage> {
           hint: hint != null
               ? Text(hint,
                   style: TextStyle(
-                      color: _muted.withOpacity(0.55),
+                      color: context.palette.secondary,
                       fontSize: 13.5))
               : null,
           isExpanded: true,
-          icon: const Icon(Icons.keyboard_arrow_down_rounded,
-              color: _muted, size: 20),
+          icon: Icon(Icons.keyboard_arrow_down_rounded,
+              color: context.palette.secondary, size: 20),
           items: items.map((s) {
             final risk = isRisk?.call(s) ?? false;
             return DropdownMenuItem<T>(
               value: s as T,
-              child: Text(s,
+              child: Text(s.replaceAll(' (Risk ⚠️)', ' (risk)').replaceAll(' ⚠️', ' (risk)'),
                   style: TextStyle(
                     fontSize: 13.5,
-                    color: risk ? _riskRed : _text,
+                    color: risk ? context.palette.high : context.palette.ink,
                     fontWeight: risk
                         ? FontWeight.w600 : FontWeight.w400,
                   )),
@@ -1233,16 +1086,16 @@ class _NewCasePageState extends State<NewCasePage> {
                     horizontal: 16, vertical: 8),
                 decoration: BoxDecoration(
                   color: selected
-                      ? _maroon : const Color(0xFFF7F3F0),
+                      ? context.palette.action : context.palette.field,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: selected ? _maroon : _border,
+                    color: selected ? context.palette.action : context.palette.line,
                     width: 1,
                   ),
                 ),
                 child: Text(o,
                     style: TextStyle(
-                      color: selected ? Colors.white : _muted,
+                      color: selected ? Colors.white : context.palette.secondary,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                     )),
@@ -1263,18 +1116,18 @@ class _NewCasePageState extends State<NewCasePage> {
         child: Row(children: [
           Expanded(
             child: Text(label,
-                style: const TextStyle(
-                  color: _text, fontSize: 13,
+                style: TextStyle(
+                  color: context.palette.ink, fontSize: 13,
                   fontWeight: FontWeight.w400,
                 )),
           ),
           Switch(
             value: val,
             onChanged: onChanged,
-            activeColor: _maroon,
-            activeTrackColor: _maroon.withOpacity(0.25),
-            inactiveThumbColor: _muted.withOpacity(0.5),
-            inactiveTrackColor: _border,
+            activeThumbColor: context.palette.brand,
+            activeTrackColor: context.palette.brand.withAlpha((255 * 0.25).round()),
+            inactiveThumbColor: context.palette.secondary,
+            inactiveTrackColor: context.palette.line,
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
         ]),
@@ -1283,9 +1136,10 @@ class _NewCasePageState extends State<NewCasePage> {
   }
 
   Widget _sectionDivider({String? label}) {
+    final palette = context.palette;
     if (label == null) {
       return Container(
-          height: 1, color: _border,
+          height: 1, color: palette.line,
           margin: const EdgeInsets.symmetric(vertical: 12));
     }
     return Padding(
@@ -1293,23 +1147,21 @@ class _NewCasePageState extends State<NewCasePage> {
       child: Row(children: [
         Text(label,
             style: TextStyle(
-              color: _muted, fontSize: 11,
+              color: palette.secondary, fontSize: 12,
               fontWeight: FontWeight.w700, letterSpacing: 0.8,
             )),
         const SizedBox(width: 10),
-        Expanded(child: Container(height: 0.8, color: _border)),
+        Expanded(child: Container(height: 0.8, color: palette.line)),
       ]),
     );
   }
 
   // ── Proceed button ────────────────────────────────────────────────────────
   Widget _buildProceedButton() {
+    final palette = context.palette;
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
-      decoration: BoxDecoration(
-        color: _surface,
-        border: Border(top: BorderSide(color: _border, width: 1)),
-      ),
+      decoration: palette.dock,
       child: SizedBox(
         width: double.infinity,
         height: 52,
@@ -1320,15 +1172,15 @@ class _NewCasePageState extends State<NewCasePage> {
             borderRadius: BorderRadius.circular(14),
             child: Ink(
               decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [_maroon, _maroonD],
+                gradient: LinearGradient(
+                  colors: [palette.action, palette.actionDeep],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
                 borderRadius: BorderRadius.circular(14),
                 boxShadow: [
                   BoxShadow(
-                    color: _maroon.withOpacity(0.35),
+                    color: palette.brand.withAlpha((255 * 0.18).round()),
                     blurRadius: 16, offset: const Offset(0, 6)),
                 ],
               ),
@@ -1336,12 +1188,11 @@ class _NewCasePageState extends State<NewCasePage> {
                 child: _isSubmitting
                     ? const SizedBox(
                         width: 22, height: 22,
-                        child: CircularProgressIndicator(
-                            color: Colors.white, strokeWidth: 2))
+                        child: EqualizerBars(color: Colors.white, semanticsLabel: 'Saving case'))
                     : const Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Text("Proceed to Image Analysis",
+                          Text("Continue to image",
                               style: TextStyle(
                                 color: Colors.white, fontSize: 15,
                                 fontWeight: FontWeight.w600,

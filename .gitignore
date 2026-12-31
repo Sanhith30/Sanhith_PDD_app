@@ -59,3 +59,19 @@ app.*.map.json
 **/.env
 **/*.env
 
+
+backend/static/
+backend/temp_uploads/
+backend/*.db*
+backend/logs/
+
+# Keep deployment secrets and mobile signing material out of source control
+/LAUNCH_REVIEW.md
+.env.*
+!.env.example
+*.keystore
+*.jks
+**/key.properties
+**/google-services.json
+*.pem
+*.p12

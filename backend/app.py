@@ -1,4 +1,9 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, BackgroundTasks
+from urllib.parse import urlsplit
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import Field, StringConstraints, field_validator
+from typing import Annotated
 import json
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -8,7 +13,8 @@ import pandas as pd
 import numpy as np
 import models
 from database import engine, get_db
-from auth import verify_password, get_password_hash, create_access_token, get_current_clinician
+from auth import (verify_password, get_password_hash, get_current_clinician, session_token,
+                  security_record, replace_password, limit, keyed_digest)
 from fastapi import Depends, UploadFile, File, Form
 import logging
 import os
@@ -23,68 +29,14 @@ except Exception:
 
 # Ensure temp directory exists
 os.makedirs("temp_uploads", exist_ok=True)
-import shutil
 from visual_analysis import analyze_lesion_image
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-import random
 import time
-import tensorflow as tf
-
-# --- LOAD LOCAL ENVIRONMENT SECRETS ---
-env_file = os.path.join(os.path.dirname(__file__), ".env")
-if os.path.exists(env_file):
-    with open(env_file) as f:
-        for line in f:
-            if line.strip() and not line.startswith("#"):
-                try:
-                    key, val = line.strip().split("=", 1)
-                    os.environ[key.strip()] = val.strip().strip('"').strip("'")
-                except ValueError:
-                    pass
-
-# --- SUPABASE CLIENT SETUP ---
-from supabase import create_client, Client
-supabase_url = os.environ.get("SUPABASE_URL")
-supabase_key = os.environ.get("SUPABASE_KEY")
-supabase_client = None
-if supabase_url and supabase_key:
-    try:
-        supabase_client = create_client(supabase_url, supabase_key)
-        print("Supabase client initialized successfully.")
-    except Exception as e:
-        print(f"Error initializing Supabase client: {e}")
-
-
-def upload_to_supabase(local_file_path: str, bucket: str, folder: str, file_name: str) -> str:
-    """
-    Uploads a local file to Supabase Storage bucket under a specific folder.
-    Returns the public URL if successful, otherwise empty string (fallback to local).
-    """
-    if not supabase_client:
-        return ""
-    try:
-        content_type = "image/png"
-        if local_file_path.lower().endswith((".jpg", ".jpeg")):
-            content_type = "image/jpeg"
-        elif local_file_path.lower().endswith(".gif"):
-            content_type = "image/gif"
-            
-        with open(local_file_path, "rb") as f:
-            file_data = f.read()
-            
-        destination_path = f"{folder}/{file_name}"
-        supabase_client.storage.from_(bucket).upload(
-            path=destination_path,
-            file=file_data,
-            file_options={"content-type": content_type, "x-upsert": "true"}
-        )
-        public_url = supabase_client.storage.from_(bucket).get_public_url(destination_path)
-        return public_url
-    except Exception as e:
-        print(f"Supabase upload failed for {file_name}: {e}")
-        return ""
+import secrets
+from auth import team_ids
+import media
 
 # --- 0. CONFIGURE LOGGING ---
 # Move log file to a sub-folder to avoid uvicorn reload loop
@@ -101,47 +53,88 @@ logging.basicConfig(
         logging.StreamHandler()
     ]
 )
+logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger("backend")
 logger.info("--- BACKEND STARTING UP ---")
 
 # Create tables
 models.Base.metadata.create_all(bind=engine)
+logging.getLogger("uvicorn.access").disabled = True
 
-app = FastAPI(title="Oral Ulcer AI Clinical Risk API")
+app = FastAPI(title="Saveetha Oral Sentry", debug=False, docs_url=None,
+              redoc_url=None, openapi_url=None)
 
-# --- 1. ENABLE CORS FOR FLUTTER CONNECTION ---
+origins = [v.strip().rstrip("/") for v in os.getenv(
+    "WEB_ORIGINS", "https://sanhith30.github.io,http://127.0.0.1:8080,http://localhost:8080"
+).split(",") if v.strip()]
+for origin in origins:
+    u = urlsplit(origin)
+    if (not u.hostname or u.username is not None or u.query or u.fragment or u.path
+            or "*" in origin or (u.scheme != "https" and not (
+                u.scheme == "http" and u.hostname in {"localhost", "127.0.0.1"}))):
+        raise RuntimeError("WEB_ORIGINS must list individual trusted HTTPS or local origins")
+class RequestSizeLimit:
+    """Enforce actual body size while FastAPI consumes JSON or multipart data."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        cap = 13 * 1024 * 1024 if scope["path"] in {
+            "/predict_full", "/clinicians/profile_photo", "/patients/profile_photo"
+        } else 1024 * 1024
+        length = dict(scope["headers"]).get(b"content-length", b"0")
+        if not length.isdigit() or len(length) > 12 or int(length) > cap:
+            error = JSONResponse({"detail": "Request too large."}, status_code=413)
+            return await error(scope, receive, send)
+        received = 0
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if received > cap:
+                raise HTTPException(413, "Request too large.")
+            return message
+
+        await self.app(scope, limited_receive, send)
+
+
+app.add_middleware(RequestSizeLimit)
 app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  # Allows all origins (update with specific IPs in production)
-    allow_credentials=True,
-    allow_methods=["*"],  # Allows all HTTP methods (POST, GET, etc.)
-    allow_headers=["*"],  # Allows all headers
+    CORSMiddleware, allow_origins=origins, allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT"],
+    allow_headers=["Authorization", "Content-Type", "Bypass-Tunnel-Reminder"],
+    expose_headers=["Retry-After"],
 )
 
-# --- REQUEST LOGGING MIDDLEWARE FOR REAL-TIME CONSOLE LOGS ---
-@app.middleware("http")
-async def log_requests(request, call_next):
-    import time
-    start_time = time.time()
-    path = request.url.path
-    method = request.method
-    client_host = request.client.host if request.client else "unknown"
-    print(f"--> RECEIVED REQUEST: {method} {path} from {client_host}", flush=True)
-    
-    try:
-        response = await call_next(request)
-        process_time = (time.time() - start_time) * 1000
-        print(f"<-- RESPONDED: {method} {path} - Status {response.status_code} in {process_time:.2f}ms", flush=True)
-        return response
-    except Exception as e:
-        process_time = (time.time() - start_time) * 1000
-        print(f"<-- ERROR: {method} {path} failed: {e} in {process_time:.2f}ms", flush=True)
-        raise
 
-# --- STATIC FILES FOR MULTI-DEVICE IMAGE SYNC ---
-from fastapi.staticfiles import StaticFiles
-os.makedirs(os.path.join(os.path.dirname(__file__), "static", "uploads"), exist_ok=True)
-app.mount("/static", StaticFiles(directory="static"), name="static")
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    # Never echo submitted passwords, codes or clinical data in error details.
+    return JSONResponse({"detail": "Check the required fields and their formats."}, status_code=422)
+
+
+@app.middleware("http")
+async def protect_responses(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.update({
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "Cache-Control": "private, no-store",
+        "Content-Security-Policy": "default-src 'none'; base-uri 'none'; form-action 'none'",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    })
+    if request.url.scheme == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    return response
+
+
+@app.get("/static/{token}")
+def get_media(token: str):
+    return media.serve(token)
+
 
 # --- ROOT HEALTH CHECK ---
 @app.get("/")
@@ -149,18 +142,10 @@ def read_root():
     return {"status": "healthy", "service": "Oral Ulcer AI API"}
 
 # --- 2. SMTP MAIL CONFIGURATION ---
-SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com")
-SMTP_PORT = int(os.environ.get("SMTP_PORT", 587))
-SMTP_USER = os.environ.get("SMTP_USER")
-SMTP_PASS = os.environ.get("SMTP_PASS")
-
-# In-memory store for OTPs: { email: {"code": "123456", "expiry": timestamp} }
-otp_store = {}
-
 def send_otp_email(receiver_email, otp_code):
     # 1. Try Brevo API first (Recommended: fast, over HTTPS, bypasses SMTP blocks)
     brevo_key = os.environ.get("BREVO_API_KEY")
-    if brevo_key:
+    if brevo_key and (os.environ.get("SENDER_EMAIL") or os.environ.get("SMTP_USER")):
         try:
             import requests
             url = "https://api.brevo.com/v3/smtp/email"
@@ -169,7 +154,7 @@ def send_otp_email(receiver_email, otp_code):
                 "api-key": brevo_key,
                 "content-type": "application/json"
             }
-            sender_email = os.environ.get("SENDER_EMAIL", os.environ.get("SMTP_USER", "sanhithreddy5131@gmail.com"))
+            sender_email = os.environ.get("SENDER_EMAIL") or os.environ.get("SMTP_USER")
             payload = {
                 "sender": {"name": "Saveetha Oral Sentry", "email": sender_email},
                 "to": [{"email": receiver_email}],
@@ -189,12 +174,12 @@ def send_otp_email(receiver_email, otp_code):
             }
             r = requests.post(url, json=payload, headers=headers, timeout=5)
             if r.status_code in [200, 201, 202]:
-                logger.info(f"OTP email sent successfully via Brevo to {receiver_email}")
+                logger.info("Email delivery succeeded")
                 return True
             else:
-                logger.error(f"Brevo API error: {r.status_code} - {r.text}")
+                logger.error("Email delivery failed")
         except Exception as e:
-            logger.error(f"Failed to send email via Brevo API: {e}")
+            logger.error("Email delivery failed")
 
     # 2. Try Standard SMTP second (works locally, low timeout to prevent hanging on cloud)
     smtp_host = os.environ.get("SMTP_HOST", "smtp.gmail.com")
@@ -225,18 +210,18 @@ def send_otp_email(receiver_email, otp_code):
             server.login(smtp_user, smtp_pass)
             server.send_message(msg)
             server.quit()
-            logger.info(f"OTP email sent successfully via SMTP to {receiver_email}")
+            logger.info("Email delivery succeeded")
             return True
         except Exception as e:
-            logger.error(f"SMTP EMAIL ERROR: {e}")
+            logger.error("Email delivery failed")
 
     # 3. Google Apps Script Web App (Third fallback, low timeout)
     script_url = os.environ.get("GMAIL_SCRIPT_URL")
-    if script_url:
+    if script_url and os.getenv("GMAIL_SCRIPT_SECRET"):
         try:
             import requests
             payload = {
-                "secret": os.environ.get("GMAIL_SCRIPT_SECRET", "SaveethaOralSentrySecret123!"),
+                "secret": os.environ.get("GMAIL_SCRIPT_SECRET"),
                 "to": receiver_email,
                 "subject": "Saveetha Oral Sentry - Verification Code",
                 "html": f"""
@@ -257,14 +242,14 @@ def send_otp_email(receiver_email, otp_code):
             if r.status_code == 200:
                 res_data = r.json()
                 if res_data.get("success"):
-                    logger.info(f"OTP email sent successfully via Google Apps Script to {receiver_email}")
+                    logger.info("Email delivery succeeded")
                     return True
                 else:
-                    logger.error(f"Google Apps Script returned failure: {res_data.get('error')}")
+                    logger.error("Email delivery failed")
             else:
-                logger.error(f"Google Apps Script API error: {r.status_code} - {r.text}")
+                logger.error("Email delivery failed")
         except Exception as e:
-            logger.error(f"Failed to send email via Google Apps Script: {e}")
+            logger.error("Email delivery failed")
 
     # 4. Resend API (Fourth fallback, low timeout)
     resend_key = os.environ.get("RESEND_API_KEY")
@@ -279,9 +264,9 @@ def send_otp_email(receiver_email, otp_code):
             sender_email = os.environ.get("SENDER_EMAIL")
             if not sender_email:
                 sender_email = "onboarding@resend.dev"
-                
+
             from_email = f"Saveetha Oral Sentry <{sender_email}>"
-            
+
             payload = {
                 "from": from_email,
                 "to": [receiver_email],
@@ -296,49 +281,52 @@ def send_otp_email(receiver_email, otp_code):
             }
             r = requests.post(url, json=payload, headers=headers, timeout=3)
             if r.status_code in [200, 201, 202]:
-                logger.info(f"OTP email sent successfully via Resend to {receiver_email}")
+                logger.info("Email delivery succeeded")
                 return True
             else:
-                logger.error(f"Resend API error: {r.status_code} - {r.text}")
+                logger.error("Email delivery failed")
         except Exception as e:
-            logger.error(f"Failed to send email via Resend API: {e}")
+            logger.error("Email delivery failed")
 
     return False
 
-# --- 2. LOAD TRAINED MODELS ---
-try:
-    # 1. Clinical Risk Model (Random Forest / Logistic Regression)
-    model = joblib.load("clinical_model.pkl") 
-    print("Clinical model loaded successfully.")
-except Exception as e:
-    print(f"Error loading clinical model: {e}")
-    model = None
-
-try:
-    # 2. Visual Risk Model (MobileNetV2 .h5)
-    # Patch Keras Dense layer deserialization bug in some Keras 3 versions
+# Tests inject small deterministic models without loading production artifacts.
+model = image_model = None
+if os.getenv("SENTRY_SKIP_MODELS") != "1":
     try:
-        from tensorflow.keras.layers import Dense, Layer
-        original_dense_from_config = Dense.from_config
-        @classmethod
-        def patched_dense_from_config(cls, config):
-            config_copy = config.copy()
-            config_copy.pop("quantization_config", None)
-            return super(Dense, cls).from_config(config_copy)
-        Dense.from_config = patched_dense_from_config
-        print("Patched Dense.from_config for Keras 3 compatibility.")
-    except Exception as patch_err:
-        print(f"Could not patch Dense.from_config: {patch_err}")
+        # 1. Clinical risk model (logistic regression)
+        model = joblib.load("clinical_model.pkl")
+        print("Clinical model loaded successfully.")
+    except Exception as e:
+        print(f"Error loading clinical model: {e}")
+        model = None
 
-    image_model = tf.keras.models.load_model("oral_risk_mobilenet_cv_grouped.h5")
-    print("Image analysis model loaded successfully.")
-except Exception as e:
-    print(f"Error loading image model: {e}. Ensure 'oral_risk_mobilenet_cv_grouped.h5' is in the same directory.")
-    image_model = None
+    try:
+        import tensorflow as tf
+        # 2. Visual Risk Model (MobileNetV2 .h5)
+        # Patch Keras Dense layer deserialization bug in some Keras 3 versions
+        try:
+            from tensorflow.keras.layers import Dense, Layer
+            original_dense_from_config = Dense.from_config
+            @classmethod
+            def patched_dense_from_config(cls, config):
+                config_copy = config.copy()
+                config_copy.pop("quantization_config", None)
+                return super(Dense, cls).from_config(config_copy)
+            Dense.from_config = patched_dense_from_config
+            print("Patched Dense.from_config for Keras 3 compatibility.")
+        except Exception as patch_err:
+            print(f"Could not patch Dense.from_config: {patch_err}")
 
-# -----------------------------
-# Input Schema (All Features)
-# -----------------------------
+        image_model = tf.keras.models.load_model("oral_risk_mobilenet_cv_grouped.h5", compile=False)
+        print("Image analysis model loaded successfully.")
+    except Exception as e:
+        print(f"Error loading image model: {e}. Ensure 'oral_risk_mobilenet_cv_grouped.h5' is in the same directory.")
+        image_model = None
+
+    # -----------------------------
+    # Input Schema (All Features)
+    # -----------------------------
 class ClinicalInput(BaseModel):
     # Demographics
     age: int
@@ -388,36 +376,36 @@ def calculate_clinical_red_flag_score(data):
     This provides 'texture' to the risk score even if the ML model is binary.
     """
     score = 0
-    
+
     # 1. Chronicity (Duration > 3 weeks is a major indicator)
     if data.get("duration") in ["> 3 weeks", ">3 weeks"]:
         score += 15
-        
+
     # 2. Tobacco Use
     if data.get("smoking_status") in ["Current", "Past"]:
         score += 10
     if data.get("smokeless_tobacco") == 1:
         score += 10
-        
+
     # 3. High-Risk Anatomical Site
     site = data.get("site", "")
     if any(keyword in site for keyword in ["Lateral", "Ventral", "Floor", "Tongue"]):
         score += 15
-        
+
     # 4. Palpation Findings (Induration is high risk)
     if data.get("induration") == 1:
         score += 15
-        
+
     # 5. Lymph Node Involvement (Fixed nodes are very high risk)
     if data.get("node_mobility") == "Fixed":
         score += 20
-        
+
     # 6. Edge/Margin Characteristics
     if "Everted" in data.get("edge", ""):
         score += 10
     if data.get("margins") == "Ill-defined":
         score += 10
-        
+
     # 7. Pain (Painless ulcers are often more suspicious)
     if data.get("pain") == "Painless":
         score += 10
@@ -448,8 +436,7 @@ def classify_risk(score):
 # -----------------------------
 def generate_explanation(data):
     explanation = []
-    
-    # Matches features defined in Feature Requirements.docx
+
     if data.get("duration") in ["> 3 weeks", ">3 weeks"]:
         explanation.append("Duration > 3 weeks")
     if data.get("induration") == 1:
@@ -470,7 +457,7 @@ def generate_explanation(data):
         explanation.append("Bleeding on touch")
     if data.get("paraesthesia") == 1:
         explanation.append("Paraesthesia or anaesthesia present")
-        
+
     # Check for High-Risk Sites
     site = data.get("site", "")
     if "Lateral" in site or "Ventral" in site or "Floor" in site:
@@ -509,16 +496,19 @@ def generate_suggestions(category):
 # -----------------------------
 # Prediction Endpoint
 # -----------------------------
-@app.post("/predict")
+def limit_inference(db: Session = Depends(get_db), user=Depends(get_current_clinician)):
+    limit(db, "analysis", str(user.id), 30, 60)
+
+
+@app.post("/predict", dependencies=[Depends(limit_inference)])
 def predict_clinical_risk(input_data: ClinicalInput):
-    logger.info(f"PREDICT: Received request for age {input_data.age}")
     if model is None:
         logger.error("PREDICT: Model is not loaded!")
         raise HTTPException(status_code=500, detail="ML Model is not loaded on the server.")
 
     # 1. Convert input to dict safely
     input_dict = input_data.model_dump() if hasattr(input_data, 'model_dump') else input_data.dict()
-    
+
     # Generate explanations BEFORE translating the text, so the doctor gets the readable version
     explanation = generate_explanation(input_dict)
 
@@ -549,18 +539,14 @@ def predict_clinical_risk(input_data: ClinicalInput):
 
     # 2. Convert to DataFrame
     input_df = pd.DataFrame([input_dict])
-    
-    # DEBUG: Print features to terminal for verification
-    print("\n--- AI INPUT FEATURES ---")
-    print(input_df.to_dict(orient='records')[0])
-    print("-------------------------\n")
 
     try:
         # 3. Get probability of Malignancy (Class 1)
         prob = float(model.predict_proba(input_df)[0][1])
+        if not 0 <= prob <= 1:
+            raise ValueError
     except Exception as e:
-        logger.error(f"PREDICT: Feature mismatch or model error: {str(e)}")
-        raise HTTPException(status_code=400, detail=f"Prediction error. Feature mismatch: {str(e)}")
+        raise HTTPException(status_code=400, detail="Unable to score the clinical inputs")
 
     # 4. Process Results
     # =========================================================
@@ -568,18 +554,17 @@ def predict_clinical_risk(input_data: ClinicalInput):
     # =========================================================
     ml_score = prob * 100
     clinical_flag_score = calculate_clinical_red_flag_score(input_dict)
-    
+
     # Final risk score is a weighted average
     risk_score = round((ml_score * 0.4) + (clinical_flag_score * 0.6), 1)
-    
-    logger.info(f"PREDICT: ML={ml_score:.1f}, Flags={clinical_flag_score}, Final={risk_score}")
-    
+
+
     category, recommendation = classify_risk(risk_score)
     suggestions = generate_suggestions(category)
-    
+
     # Calculate confidence based on how much the ML and Flags agree
     agreement = 100 - abs(ml_score - clinical_flag_score)
-    confidence = round(max(agreement, 50.0), 1) 
+    confidence = round(max(agreement, 50.0), 1)
 
     return {
         "success": True,
@@ -591,108 +576,101 @@ def predict_clinical_risk(input_data: ClinicalInput):
         "clinicalSuggestions": suggestions
     }
 
-@app.post("/predict_full")
-async def predict_full_risk(
-    case_id: int = Form(...),
-    clinical_json: str = Form(...),
-    image: UploadFile = File(...)
-):
-    """
-    Combined Clinical + Visual AI Prediction
-    """
-    # 1. Save uploaded image temporarily
-    temp_dir = "temp_uploads"
-    os.makedirs(temp_dir, exist_ok=True)
-    
-    timestamp = int(time.time())
-    original_name = os.path.basename(image.filename)
-    file_name = f"case_{case_id}_{timestamp}_{original_name}"
-    temp_file_path = os.path.join(temp_dir, file_name)
-    with open(temp_file_path, "wb") as buffer:
-        shutil.copyfileobj(image.file, buffer)
+def owned_case(db, case_id, user):
+    case = db.query(models.Case).filter_by(id=case_id, doctor_id=str(user.id)).with_for_update().first()
+    if not case:
+        raise HTTPException(404, "Case not found")
+    return case
 
+
+@app.post("/predict_full", dependencies=[Depends(limit_inference)])
+def predict_full_risk(case_id: int = Form(...), clinical_json: str = Form(...),
+                      image: UploadFile = File(...), db: Session = Depends(get_db),
+                      current_user: models.Clinician = Depends(get_current_clinician)):
+    case = owned_case(db, case_id, current_user)
+    patient = db.query(models.Patient).filter(
+        models.Patient.patient_id == case.patient_id,
+        models.Patient.doctor_id.in_(team_ids(current_user))).first()
+    if case.status == "Completed" and case.risk_category != "ERROR":
+        raise HTTPException(409, "Case already saved. Open it in history")
+    if not patient or not patient.sex.strip() or patient.age <= 0:
+        raise HTTPException(422, "Check patient demographics before analysis")
     try:
-        # 2. Run Clinical Analysis
-        clinical_data = json.loads(clinical_json)
-        clinical_res = predict_clinical_risk(ClinicalInput(**clinical_data))
-        
-        # Safety: Handle clinical analysis failure
-        clinical_score = clinical_res.get("clinicalRiskScore", 0.0)
-        clinical_conf = clinical_res.get("confidence", "N/A")
-        clinical_explanations = clinical_res.get("riskExplanation", ["Clinical data analysis pending."])
-        clinical_suggestions = clinical_res.get("clinicalSuggestions", ["Follow standard clinical guidelines."])
-
-        # 3. Run Visual Analysis (Passing the loaded deep learning model)
-        visual_score, visual_flags = analyze_lesion_image(temp_file_path, model=image_model)
-
-        # 4. Combine Scores (Weighted: 60% Clinical, 40% Visual)
-        final_score = (clinical_score * 0.6) + (visual_score * 0.4)
-
-        # 5. Determine category based on combined score
-        if final_score >= 70:
-            category = "High Risk"
-            recommendation = "Urgent Biopsy Required"
-        elif final_score >= 35:
-            category = "Intermediate Risk"
-            recommendation = "Close Clinical Monitoring / Incisional Biopsy"
+        fields = ClinicalInput.model_validate_json(clinical_json)
+    except ValueError:
+        raise HTTPException(422, "Incomplete clinical information")
+    if fields.age != patient.age or fields.sex != patient.sex:
+        raise HTTPException(409, "Patient details changed. Reload before analysis")
+    with media.checked_image(image) as (path, ext):
+        clinical = predict_clinical_risk(fields)
+        try:
+            visual, flags = analyze_lesion_image(str(path), model=image_model)
+        except Exception:
+            raise HTTPException(503, "Image analysis unavailable. Retry the assessment")
+        score = round(0.6 * clinical["clinicalRiskScore"] + 0.4 * visual, 2)
+        if score >= 70:
+            level, recommendation = "High", "Urgent Biopsy Required"
+        elif score >= 35:
+            level, recommendation = "Intermediate", "Close Clinical Monitoring / Incisional Biopsy"
         else:
-            category = "Low Risk"
-            recommendation = "Topical Management / Review in 2 weeks"
+            level, recommendation = "Low", "Topical Management / Review in 2 weeks"
+        case.image_path = media.save(path, ext, "uploads")
+    case.risk_score = score
+    case.clinical_score = clinical["clinicalRiskScore"]
+    case.visual_score = visual
+    case.risk_category = level + " Risk"
+    case.biopsy_recommendation = recommendation
+    case.confidence = clinical["confidence"]
+    explanations = clinical["riskExplanation"] + flags
+    suggestions = generate_suggestions(level)
+    case.risk_explanation_json = json.dumps(explanations)
+    case.suggestions_json = json.dumps(suggestions)
+    # Keep a reproducible snapshot of the exact flattened inputs alongside the original form.
+    snapshot = json.loads(case.clinical_json or "{}")
+    snapshot["assessment"] = {"inputs": fields.model_dump(), "clinical_model": "clinical_model.pkl",
+                              "image_model": "oral_risk_mobilenet_cv_grouped.h5",
+                              "scoring_version": "hybrid-1", "mode": "clinical_and_image"}
+    case.clinical_json = json.dumps(snapshot)
+    case.status = "Completed"
+    result = dict(success=True, saved=True, finalRiskScore=score, clinicalRiskScore=case.clinical_score,
+                  visualRiskScore=visual, riskCategory=case.risk_category, biopsyRecommendation=recommendation,
+                  confidence=case.confidence, riskExplanation=explanations, clinicalSuggestions=suggestions,
+                  serverImagePath=media.link(case.image_path, current_user))
+    db.commit()
+    return result
 
-        all_explanations = clinical_explanations + visual_flags
 
-        # 6. Upload to Supabase Storage if available, else copy to static/uploads
-        public_url = upload_to_supabase(temp_file_path, "clinical-images", "case_photos", file_name)
-        
-        if public_url:
-            # Delete local temp file
-            if os.path.exists(temp_file_path):
-                os.remove(temp_file_path)
-            image_return_path = public_url
-        else:
-            # Fallback to local static file
-            static_uploads_dir = os.path.join("static", "uploads")
-            os.makedirs(static_uploads_dir, exist_ok=True)
-            local_dest_path = os.path.join(static_uploads_dir, file_name)
-            shutil.move(temp_file_path, local_dest_path)
-            image_return_path = f"/static/uploads/{file_name}"
+DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160,
+                                             pattern=r"^[^\x00-\x1F\x7F<>]+$")]
+PatientId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80,
+                                            pattern=r"^[^/\\?#<>\x00-\x1F\x7F]+$")]
+Email = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, min_length=3,
+                                        max_length=254, pattern=r"^[^\s@<>]+@[^\s@<>]+$")]
+Password = Annotated[str, Field(min_length=1, max_length=128)]
 
-        return {
-            "success": True,
-            "finalRiskScore": round(final_score, 2),
-            "clinicalRiskScore": clinical_score,
-            "visualRiskScore": visual_score,
-            "riskCategory": category,
-            "biopsyRecommendation": recommendation,
-            "confidence": clinical_conf,
-            "riskExplanation": all_explanations,
-            "clinicalSuggestions": clinical_suggestions,
-            "serverImagePath": image_return_path
-        }
-    except Exception as e:
-        logger.error(f"PREDICT_FULL: Error: {e}")
-        if os.path.exists(temp_file_path):
-            try:
-                os.remove(temp_file_path)
-            except Exception as cleanup_err:
-                logger.error(f"Failed to remove file after error: {cleanup_err}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-# =========================================================
-# DATABASE & AUTHENTICATION ROUTES
-# =========================================================
 
 class ClinicianCreate(BaseModel):
-    name: str
-    email: str
-    password: str
+    name: DisplayName
+    email: Email
+    password: Password
+
 
 class ClinicianLogin(BaseModel):
-    email: str
-    password: str
+    email: Email
+    password: Password
+
+
+def limit_public(request, db, email, group, maximum, seconds):
+    # Rely on the ASGI server's trusted proxy handling, never a client IP header.
+    source = request.client.host if request.client else "local"
+    limit(db, "source:" + group, source, 120, 60)
+    limit(db, "account:" + group, email, maximum, seconds)
+
 
 def validate_password_strength(password: str):
-    if " " in password:
+    if len(password) < 12 or len(password.encode("utf8")) > 72:
+        raise HTTPException(400, "Use at least 12 characters and at most 72 bytes")
+    if any(c.isspace() for c in password):
         raise HTTPException(status_code=400, detail="Password cannot contain spaces. No spaces are allowed in the password.")
     if not any(c.isalpha() for c in password):
         raise HTTPException(status_code=400, detail="Password must contain at least one letter.")
@@ -702,144 +680,128 @@ def validate_password_strength(password: str):
         raise HTTPException(status_code=400, detail="Password must contain at least one special character.")
 
 @app.post("/auth/signup")
-def signup(clinician: ClinicianCreate, db: Session = Depends(get_db)):
-    import time
-    start_time = time.time()
-    print(f"DEBUG: Signup request received for {clinician.email}")
-    
+def signup(clinician: ClinicianCreate, request: Request, db: Session = Depends(get_db)):
+    limit_public(request, db, clinician.email, "signup", 6, 600)
+
     # Validate email format
     import re
     if not re.match(r'^[\w\.\-]+@gmail\.com$', clinician.email.lower()):
         raise HTTPException(status_code=400, detail="Invalid email format. Only @gmail.com email addresses are allowed.")
-        
+
     validate_password_strength(clinician.password)
-        
+
     db_user = db.query(models.Clinician).filter(models.Clinician.email == clinician.email.lower()).first()
     if db_user:
-        print(f"DEBUG: Signup failed - Email {clinician.email} already exists")
         raise HTTPException(status_code=400, detail="Email already registered")
-    
-    print(f"DEBUG: Hashing password for {clinician.email}...")
+
     hashed_password = get_password_hash(clinician.password)
-    
-    print(f"DEBUG: Saving user {clinician.email} to database...")
+
     new_clinician = models.Clinician(name=clinician.name, email=clinician.email.lower(), pass_hash=hashed_password)
     db.add(new_clinician)
     db.commit()
     db.refresh(new_clinician)
-    
-    access_token = create_access_token(data={"sub": new_clinician.email})
-    
-    duration = time.time() - start_time
-    print(f"DEBUG: Signup successful for {clinician.email} in {duration:.2f}s")
+
+    access_token = session_token(db, new_clinician)
+
     return {
         "success": True,
         "access_token": access_token,
-        "user": {"id": new_clinician.id, "name": new_clinician.name, "email": new_clinician.email, "photo_path": new_clinician.photo_path}
+        "user": {"id": new_clinician.id, "name": new_clinician.name, "email": new_clinician.email, "photo_path": media.link(new_clinician.photo_path, new_clinician)}
     }
+
+_DUMMY_HASH = get_password_hash(secrets.token_urlsafe(24))
+
 
 @app.post("/auth/login")
-def login(clinician: ClinicianLogin, db: Session = Depends(get_db)):
-    logger.info(f"AUTH: Login attempt for {clinician.email}")
-    db_user = db.query(models.Clinician).filter(models.Clinician.email == clinician.email.lower()).first()
-    
-    if not db_user:
-        print(f"DEBUG: Login failed - User {clinician.email} not found in database")
-        raise HTTPException(status_code=401, detail="email wrong")
-    
-    print(f"DEBUG: User found. Verifying password...")
-    is_valid = verify_password(clinician.password, db_user.pass_hash)
-    
-    if not is_valid:
-        print(f"DEBUG: Login failed - Password mismatch for {clinician.email}")
-        # Log lengths for debugging
-        print(f"DEBUG: Input pass length: {len(clinician.password)}, DB hash length: {len(db_user.pass_hash)}")
-        raise HTTPException(status_code=401, detail="password wrong")
-    
-    logger.info(f"AUTH: Login successful for {clinician.email}")
-    access_token = create_access_token(data={"sub": db_user.email})
+def login(clinician: ClinicianLogin, request: Request, db: Session = Depends(get_db)):
+    limit_public(request, db, clinician.email, "login", 15, 300)
+    # Password changes also lock this row. Issue the session for the revision
+    # whose password we verified, even when a reset happens concurrently.
+    db_user = db.query(models.Clinician).filter_by(email=clinician.email).with_for_update().first()
+    valid = verify_password(clinician.password, db_user.pass_hash if db_user else _DUMMY_HASH)
+    if not db_user or not valid:
+        raise HTTPException(401, "Incorrect email or password.")
+    access_token = session_token(db, db_user)
     return {
-        "access_token": access_token, 
-        "user": {"id": db_user.id, "name": db_user.name, "email": db_user.email, "photo_path": db_user.photo_path}
+        "access_token": access_token,
+        "user": {"id": db_user.id, "name": db_user.name, "email": db_user.email, "photo_path": media.link(db_user.photo_path, db_user)}
     }
 
+@app.get("/auth/session")
+def session_info(current_user: models.Clinician = Depends(get_current_clinician)):
+    return {"id": current_user.id, "name": current_user.name, "email": current_user.email,
+            "photo_path": media.link(current_user.photo_path, current_user)}
+
+
 class ResetPasswordRequest(BaseModel):
-    email: str
+    email: Email
+
+
+def deliver_code(email, code):
+    if not send_otp_email(email, code):
+        logger.error("Password reset delivery failed. Check the email provider.")
+
 
 @app.post("/auth/reset_password")
-def reset_password(req: ResetPasswordRequest, db: Session = Depends(get_db)):
-    """
-    Step 1: Request OTP. Generates a 6-digit code and sends to Gmail.
-    """
-    db_user = db.query(models.Clinician).filter(models.Clinician.email == req.email.lower()).first()
-    if not db_user:
-        raise HTTPException(status_code=404, detail="Email not found")
-    
-    otp_code = str(random.randint(100000, 999999))
-    expiry = time.time() + 600 # 10 minutes
-    
-    otp_store[req.email.lower()] = {"code": otp_code, "expiry": expiry}
-    
-    success = send_otp_email(req.email.lower(), otp_code)
-    if not success:
-        if req.email.lower() in otp_store:
-            del otp_store[req.email.lower()]
-        raise HTTPException(status_code=500, detail="Failed to send verification code. Please verify server SMTP configuration.")
-        
-    return {"success": True, "message": "Verification code sent to Gmail"}
+def reset_password(req: ResetPasswordRequest, request: Request, tasks: BackgroundTasks,
+                   db: Session = Depends(get_db)):
+    limit_public(request, db, req.email, "reset", 1, 60)
+    limit(db, "reset-hour", req.email, 6, 3600)
+    user = db.query(models.Clinician).filter_by(email=req.email).with_for_update().first()
+    if user:
+        item = security_record(db, user.id)
+        code = str(100000 + secrets.randbelow(900000))
+        item.reset_digest = keyed_digest("reset:" + req.email, code)
+        item.reset_expires = int(time.time()) + 600
+        item.attempts = 0
+        db.commit()
+        tasks.add_task(deliver_code, req.email, code)
+    return {"success": True, "message": "If this address is registered, check Gmail for a code."}
 
-class ConfirmResetRequest(BaseModel):
-    email: str
-    otp: str
-    new_password: str
+
+class ConfirmResetRequest(ResetPasswordRequest):
+    otp: Annotated[str, Field(min_length=1, max_length=32)]
+    new_password: Password
+
 
 @app.post("/auth/confirm_password_reset")
-def confirm_password_reset(req: ConfirmResetRequest, db: Session = Depends(get_db)):
-    """
-    Step 2: Verify OTP and update password.
-    """
+def confirm_password_reset(req: ConfirmResetRequest, request: Request, db: Session = Depends(get_db)):
+    limit_public(request, db, req.email, "verify", 15, 600)
     validate_password_strength(req.new_password)
-        
-    email = req.email.lower()
-            
-    if email not in otp_store:
-        raise HTTPException(status_code=400, detail="No reset request found for this email")
-    
-    stored = otp_store[email]
-    if time.time() > stored["expiry"]:
-        del otp_store[email]
-        raise HTTPException(status_code=400, detail="Verification code expired")
-    
-    if stored["code"] != req.otp:
-        raise HTTPException(status_code=400, detail="Invalid verification code")
-    
-    db_user = db.query(models.Clinician).filter(models.Clinician.email == email).first()
-    if not db_user:
-        raise HTTPException(status_code=404, detail="Clinician not found")
-    
-    db_user.pass_hash = get_password_hash(req.new_password)
-    db.commit()
-    
-    # Clear OTP after success
-    del otp_store[email]
-    
-    return {"success": True, "message": "Password updated successfully"}
+    user = db.query(models.Clinician).filter_by(email=req.email).with_for_update().first()
+    item = db.get(models.AccountSecurity, user.id) if user else None
+    invalid = HTTPException(400, "Invalid or expired verification code.")
+    if not item or not item.reset_digest:
+        raise invalid
+    if item.reset_expires <= time.time() or not secrets.compare_digest(
+            item.reset_digest, keyed_digest("reset:" + req.email, req.otp)):
+        item.attempts += 1
+        if item.attempts >= 5 or item.reset_expires <= time.time():
+            item.reset_digest = item.reset_expires = None
+        db.commit()
+        raise invalid
+    replace_password(db, user, item, req.new_password)
+    return {"success": True, "message": "Password updated. Sign in with your new password."}
 
-class ChangePasswordRequest(BaseModel):
-    email: str
-    old_password: str
-    new_password: str
+
+class ChangePasswordRequest(ResetPasswordRequest):
+    old_password: Password
+    new_password: Password
+
 
 @app.post("/auth/change_password")
-def change_password(req: ChangePasswordRequest, db: Session = Depends(get_db)):
+def change_password(req: ChangePasswordRequest, db: Session = Depends(get_db),
+                    current_user: models.Clinician = Depends(get_current_clinician)):
+    if current_user.email != req.email:
+        raise HTTPException(403, "You can only change your own password.")
+    limit(db, "change", str(current_user.id), 10, 600)
     validate_password_strength(req.new_password)
-        
-    db_user = db.query(models.Clinician).filter(models.Clinician.email == req.email.lower()).first()
-    if not db_user or not verify_password(req.old_password, db_user.pass_hash):
-        raise HTTPException(status_code=401, detail="Incorrect current password")
-    db_user.pass_hash = get_password_hash(req.new_password)
-    db.commit()
-    return {"success": True}
+    user = db.query(models.Clinician).filter_by(id=current_user.id).populate_existing().with_for_update().one()
+    if not verify_password(req.old_password, user.pass_hash):
+        raise HTTPException(401, "Incorrect current password.")
+    replace_password(db, user, security_record(db, user.id), req.new_password)
+    return {"success": True, "access_token": session_token(db, user)}
+
 
 @app.post("/clinicians/profile_photo")
 async def update_profile_photo(
@@ -850,37 +812,12 @@ async def update_profile_photo(
     db_user = db.query(models.Clinician).filter(models.Clinician.id == current_user.id).first()
     if not db_user:
         raise HTTPException(status_code=404, detail="Clinician not found")
-    
-    # Save photo temporarily
-    temp_dir = "temp_uploads"
-    os.makedirs(temp_dir, exist_ok=True)
-        
-    timestamp = int(time.time())
-    original_name = os.path.basename(photo.filename)
-    file_name = f"clinician_{current_user.id}_{timestamp}_{original_name}"
-    temp_file_path = os.path.join(temp_dir, file_name)
-    
-    with open(temp_file_path, "wb") as buffer:
-        shutil.copyfileobj(photo.file, buffer)
-        
-    # Upload to Supabase Storage if available
-    public_url = upload_to_supabase(temp_file_path, "clinical-images", "doctor_photos", file_name)
-    
-    if public_url:
-        if os.path.exists(temp_file_path):
-            os.remove(temp_file_path)
-        server_path = public_url
-    else:
-        # Fallback to local static profile_photos
-        profile_photos_dir = os.path.join("static", "profile_photos")
-        os.makedirs(profile_photos_dir, exist_ok=True)
-        local_dest_path = os.path.join(profile_photos_dir, file_name)
-        shutil.move(temp_file_path, local_dest_path)
-        server_path = f"/static/profile_photos/{file_name}"
-        
-    db_user.photo_path = server_path
+
+    limit(db, "photo", str(current_user.id), 60, 60)
+    with media.checked_image(photo) as (path, ext):
+        db_user.photo_path = media.save(path, ext, "profile_photos")
     db.commit()
-    return {"success": True, "photo_path": server_path}
+    return {"success": True, "photo_path": media.link(db_user.photo_path, current_user)}
 
 @app.post("/patients/profile_photo")
 async def upload_patient_photo(
@@ -889,42 +826,40 @@ async def upload_patient_photo(
     db: Session = Depends(get_db),
     current_user: models.Clinician = Depends(get_current_clinician)
 ):
-    # Save photo temporarily
-    temp_dir = "temp_uploads"
-    os.makedirs(temp_dir, exist_ok=True)
-        
-    timestamp = int(time.time())
-    original_name = os.path.basename(photo.filename)
-    file_name = f"patient_{patient_id}_{timestamp}_{original_name}"
-    temp_file_path = os.path.join(temp_dir, file_name)
-    
-    with open(temp_file_path, "wb") as buffer:
-        shutil.copyfileobj(photo.file, buffer)
-        
-    # Upload to Supabase Storage if available
-    public_url = upload_to_supabase(temp_file_path, "clinical-images", "patient_photos", file_name)
-    
-    if public_url:
-        if os.path.exists(temp_file_path):
-            os.remove(temp_file_path)
-        server_path = public_url
-    else:
-        # Fallback to local static patient_photos
-        patient_photos_dir = os.path.join("static", "patient_photos")
-        os.makedirs(patient_photos_dir, exist_ok=True)
-        local_dest_path = os.path.join(patient_photos_dir, file_name)
-        shutil.move(temp_file_path, local_dest_path)
-        server_path = f"/static/patient_photos/{file_name}"
-        
-    return {"success": True, "photo_path": server_path}
+    limit(db, "photo", str(current_user.id), 60, 60)
+    with media.checked_image(photo) as (path, ext):
+        ref = media.save(path, ext, "patient_photos")
+    return {"success": True, "photo_path": media.link(ref, current_user)}
 
-class PatientCreate(BaseModel):
-    patient_id: str
-    name: str
-    age: int
-    sex: str
+class IdentifiedPatient(BaseModel):
+    patient_id: PatientId
+
+    @field_validator("patient_id")
+    @classmethod
+    def valid_id(cls, value):
+        if value in {".", ".."}:
+            raise ValueError("Invalid patient ID")
+        return value
+
+class RecordInput(IdentifiedPatient):
+    clinical_json: str = Field(default="{}", max_length=262144)
+
+    @field_validator("clinical_json")
+    @classmethod
+    def valid_record(cls, value):
+        try:
+            if not isinstance(json.loads(value), dict):
+                raise ValueError
+        except (ValueError, RecursionError):
+            raise ValueError("Invalid clinical record")
+        return value
+
+
+class PatientCreate(RecordInput):
+    name: DisplayName
+    age: int = Field(gt=0, le=130)
+    sex: DisplayName
     photo_path: str = ""
-    clinical_json: str = "{}"
     doctor_id: str
     last_updated: int
 
@@ -932,8 +867,17 @@ class PatientCreate(BaseModel):
 def create_patient(patient: PatientCreate, db: Session = Depends(get_db), current_user: models.Clinician = Depends(get_current_clinician)):
     db_patient = db.query(models.Patient).filter(
         models.Patient.patient_id == patient.patient_id
-    ).first()
-    
+    ).with_for_update().first()
+
+    if not db_patient and db.query(models.Case).filter_by(patient_id=patient.patient_id).first():
+        raise HTTPException(409, "Patient ID unavailable")
+    if db_patient and db_patient.doctor_id not in team_ids(current_user):
+        raise HTTPException(409, "Patient ID unavailable")
+    patient.doctor_id = str(current_user.id)
+    if patient.photo_path:
+        patient.photo_path = media.patient_ref(patient.photo_path, current_user)
+    elif db_patient:
+        patient.photo_path = db_patient.photo_path
     if db_patient:
         db_patient.name = patient.name
         db_patient.age = patient.age
@@ -941,7 +885,7 @@ def create_patient(patient: PatientCreate, db: Session = Depends(get_db), curren
         db_patient.photo_path = patient.photo_path
         db_patient.clinical_json = patient.clinical_json
         db_patient.last_updated = patient.last_updated
-        db_patient.doctor_id = patient.doctor_id # Update doctor association if needed
+
     else:
         new_patient = models.Patient(**patient.model_dump())
         db.add(new_patient)
@@ -950,17 +894,17 @@ def create_patient(patient: PatientCreate, db: Session = Depends(get_db), curren
 
 @app.get("/patients/{patient_id}")
 def get_patient(patient_id: str, db: Session = Depends(get_db), current_user: models.Clinician = Depends(get_current_clinician)):
-    # SHARED DATA: Remove doctor_id filter so any clinician can see any patient
-    return db.query(models.Patient).filter(
-        models.Patient.patient_id == patient_id
-    ).first()
+    patient = db.query(models.Patient).filter(
+        models.Patient.patient_id == patient_id, models.Patient.doctor_id.in_(team_ids(current_user))).first()
+    if patient:
+        return {**{col.name: getattr(patient, col.name) for col in patient.__table__.columns},
+                "photo_path": media.link(patient.photo_path, current_user)}
+    return None
 
-class CaseCreate(BaseModel):
-    patient_id: str
-    patient_name: str
+class CaseCreate(RecordInput):
+    patient_name: DisplayName
     doctor_id: str
     created_at: int
-    clinical_json: str = "{}"
 
 class CaseUpdate(BaseModel):
     image_path: str
@@ -975,6 +919,12 @@ class CaseUpdate(BaseModel):
 
 @app.post("/cases")
 def create_case(case: CaseCreate, db: Session = Depends(get_db), current_user: models.Clinician = Depends(get_current_clinician)):
+    patient = db.query(models.Patient).filter(
+        models.Patient.patient_id == case.patient_id, models.Patient.doctor_id.in_(team_ids(current_user))).with_for_update().first()
+    if not patient:
+        raise HTTPException(404, "Patient not found")
+    case.doctor_id = str(current_user.id)
+    case.patient_name = patient.name
     new_case = models.Case(**case.model_dump())
     new_case.status = "Pending Image Analysis"
     db.add(new_case)
@@ -984,13 +934,10 @@ def create_case(case: CaseCreate, db: Session = Depends(get_db), current_user: m
 
 @app.put("/cases/{case_id}/complete")
 def complete_case(case_id: int, case_update: CaseUpdate, db: Session = Depends(get_db), current_user: models.Clinician = Depends(get_current_clinician)):
-    db_case = db.query(models.Case).filter(models.Case.id == case_id).first()
-    if not db_case:
-        raise HTTPException(status_code=404, detail="Case not found")
-    for k, v in case_update.model_dump().items():
-        setattr(db_case, k, v)
-    db_case.status = "Completed"
-    db.commit()
+    # Older clients still acknowledge completion. Never accept scores from a client.
+    case = owned_case(db, case_id, current_user)
+    if case.status != "Completed":
+        raise HTTPException(409, "Analysis has not completed")
     return {"success": True}
 
 @app.get("/cases/{case_id}")
@@ -999,35 +946,42 @@ def get_case(case_id: int, db: Session = Depends(get_db), current_user: models.C
     result = db.query(models.Case, models.Clinician.name, models.Patient.photo_path).outerjoin(
         models.Clinician, models.Case.doctor_id == cast(models.Clinician.id, String)
     ).outerjoin(
-        models.Patient, models.Case.patient_id == models.Patient.patient_id
-    ).filter(models.Case.id == case_id).first()
-    
+        models.Patient, (models.Case.patient_id == models.Patient.patient_id) &
+        models.Patient.doctor_id.in_(team_ids(current_user))
+    ).filter(models.Case.id == case_id, models.Case.doctor_id.in_(team_ids(current_user))).first()
+
     if not result:
         return None
-    
+
     case_data = result[0].__dict__.copy()
     case_data.pop('_sa_instance_state', None)
     case_data['doctor_name'] = result[1]
-    case_data['patient_photo'] = result[2]
+    case_data['patient_photo'] = media.link(result[2], current_user)
+    case_data['image_path'] = media.link(case_data['image_path'], current_user)
     return case_data
 
 @app.get("/cases")
-def get_cases(db: Session = Depends(get_db), current_user: models.Clinician = Depends(get_current_clinician)):
-    # SHARED DATA: Get the LATEST case for each unique patient across ALL doctors
+def get_cases(completed: bool = False, db: Session = Depends(get_db), current_user: models.Clinician = Depends(get_current_clinician)):
+    # Latest assessment per patient within the authorized department.
     from sqlalchemy import func
-    
+
     subq = db.query(
-        models.Case.patient_id, 
+        models.Case.patient_id,
         func.max(models.Case.id).label('max_id')
-    ).group_by(models.Case.patient_id).subquery()
-    
+    ).filter(models.Case.doctor_id.in_(team_ids(current_user)))
+    if completed:
+        subq = subq.filter(models.Case.status == "Completed", models.Case.risk_category.in_(
+            ["Low Risk", "Intermediate Risk", "High Risk", "Low", "Intermediate", "High"]))
+    subq = subq.group_by(models.Case.patient_id).subquery()
+
     from sqlalchemy import cast, String
     results = db.query(models.Case, models.Clinician.name, models.Patient.photo_path, models.Patient.age, models.Patient.sex).join(
         subq, models.Case.id == subq.c.max_id
     ).outerjoin(
         models.Clinician, models.Case.doctor_id == cast(models.Clinician.id, String)
     ).outerjoin(
-        models.Patient, models.Case.patient_id == models.Patient.patient_id
+        models.Patient, (models.Case.patient_id == models.Patient.patient_id) &
+        models.Patient.doctor_id.in_(team_ids(current_user))
     ).order_by(models.Case.created_at.desc()).all()
 
     final_list = []
@@ -1035,7 +989,8 @@ def get_cases(db: Session = Depends(get_db), current_user: models.Clinician = De
         c_dict = r[0].__dict__.copy()
         c_dict.pop('_sa_instance_state', None)
         c_dict['doctor_name'] = r[1]
-        c_dict['patient_photo'] = r[2]
+        c_dict['patient_photo'] = media.link(r[2], current_user)
+        c_dict['image_path'] = media.link(c_dict['image_path'], current_user)
         c_dict['patient_age'] = r[3]
         c_dict['patient_sex'] = r[4]
         final_list.append(c_dict)
@@ -1044,16 +999,18 @@ def get_cases(db: Session = Depends(get_db), current_user: models.Clinician = De
 @app.get("/patients/{patient_id}/history")
 def get_patient_history(patient_id: str, db: Session = Depends(get_db), current_user: models.Clinician = Depends(get_current_clinician)):
     """
-    Returns ALL cases for a specific patient across all doctors.
+    Return only visits owned by this clinician or their configured team.
     Includes the doctor's name and patient's photo for each assessment.
     """
     from sqlalchemy import cast, String
     results = db.query(models.Case, models.Clinician.name, models.Patient.photo_path).outerjoin(
         models.Clinician, models.Case.doctor_id == cast(models.Clinician.id, String)
     ).outerjoin(
-        models.Patient, models.Case.patient_id == models.Patient.patient_id
+        models.Patient, (models.Case.patient_id == models.Patient.patient_id) &
+        models.Patient.doctor_id.in_(team_ids(current_user))
     ).filter(
-        models.Case.patient_id == patient_id
+        models.Case.patient_id == patient_id,
+        models.Case.doctor_id.in_(team_ids(current_user))
     ).order_by(models.Case.created_at.asc()).all()
 
     final_list = []
@@ -1061,35 +1018,36 @@ def get_patient_history(patient_id: str, db: Session = Depends(get_db), current_
         c_dict = r[0].__dict__.copy()
         c_dict.pop('_sa_instance_state', None)
         c_dict['doctor_name'] = r[1]
-        c_dict['patient_photo'] = r[2]
+        c_dict['patient_photo'] = media.link(r[2], current_user)
+        c_dict['image_path'] = media.link(c_dict['image_path'], current_user)
         final_list.append(c_dict)
     return final_list
 
-class CasePatientDetailsUpdate(BaseModel):
-    patient_id: str
-    patient_name: str
+class CasePatientDetailsUpdate(IdentifiedPatient):
+    patient_name: DisplayName
 
 @app.put("/cases/{case_id}/details")
 def update_case_patient_details(case_id: int, update_data: CasePatientDetailsUpdate, db: Session = Depends(get_db), current_user: models.Clinician = Depends(get_current_clinician)):
-    db_case = db.query(models.Case).filter(models.Case.id == case_id).first()
-    if not db_case:
-        raise HTTPException(status_code=404, detail="Case not found")
-    
-    old_pid = db_case.patient_id
-    db_case.patient_id = update_data.patient_id
-    db_case.patient_name = update_data.patient_name
-    
-    # Also find and update the corresponding patient record if it exists
-    db_patient = db.query(models.Patient).filter(models.Patient.patient_id == old_pid).first()
-    if db_patient:
-        db_patient.patient_id = update_data.patient_id
-        db_patient.name = update_data.patient_name
-        
+    case = owned_case(db, case_id, current_user)
+    old = case.patient_id
+    patient = db.query(models.Patient).filter_by(patient_id=old).with_for_update().first()
+    if not patient or patient.doctor_id not in team_ids(current_user):
+        raise HTTPException(404, "Patient not found")
+    new = update_data.patient_id.strip()
+    name = update_data.patient_name.strip()
+    if not new or not name:
+        raise HTTPException(422, "Patient ID and name required")
+    if old != new and (db.get(models.Patient, new) or db.query(models.Case).filter_by(patient_id=new).first()):
+        raise HTTPException(409, "Patient ID unavailable")
+    visits = db.query(models.Case).filter_by(patient_id=old)
+    if visits.filter(~models.Case.doctor_id.in_(team_ids(current_user))).first():
+        raise HTTPException(409, "Record spans multiple teams")
+    visits.update({"patient_id": new, "patient_name": name}, synchronize_session=False)
+    patient.patient_id, patient.name = new, name
     db.commit()
     return {"success": True}
 
 # Entry point for local testing
 if __name__ == '__main__':
     import uvicorn
-    # Use reload=False for development to pick up changes automatically
-    uvicorn.run("app:app", host='0.0.0.0', port=5000, reload=False)
+    uvicorn.run(app, host='0.0.0.0', port=int(os.getenv('PORT', '5000')), reload=False, access_log=False)

@@ -1,8 +1,6 @@
-import 'dart:convert';
-import 'dart:math' as math;
+import 'design.dart';
+import 'password_suggestion.dart';
 import 'package:flutter/material.dart';
-import 'package:crypto/crypto.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'db/local_db.dart';
 import 'db/session.dart';
 
@@ -21,59 +19,17 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
   bool _obscureOld = true;
   bool _obscureNew = true;
 
-  static const Color _maroon = Color(0xFF7B1E3A);
-  static const Color _bg     = Color(0xFFFAF7F4);
-  static const Color _text   = Color(0xFF1E0A10);
-  static const Color _muted  = Color(0xFF9E8A8F);
-  static const Color _gold   = Color(0xFFC9A84C);
 
   void _suggestPassphrase() {
-    final prefixes = ['Molar', 'Enamel', 'Crown', 'Pulp', 'Canine', 'Gingiva', 'Dentist', 'Cusp', 'Incisor', 'Maxilla', 'Mandible', 'Orthodontic'];
-    final connectors = ['Shield', 'Guard', 'Apex', 'Ridge', 'Arch', 'Root', 'Bite', 'Smile', 'SDC', 'Clinic', 'Oral', 'Ulcer'];
-    final math.Random random = math.Random();
-    
-    final pfx = prefixes[random.nextInt(prefixes.length)];
-    final conn = connectors[random.nextInt(connectors.length)];
-    final numVal = random.nextInt(900) + 100; // 100 to 999
-    final syms = ['!', '?', '#', '\$', '@', '*'];
-    final sym = syms[random.nextInt(6)];
-    
-    final suggestion = '$pfx-$conn-$numVal$sym';
+    final suggestion = suggestPassword();
     setState(() {
       _newPassController.text = suggestion;
       _confirmPassController.text = suggestion;
     });
     
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Suggested secure password generated!'), backgroundColor: Colors.green)
+      const SnackBar(content: Text('Password suggestion added.'), backgroundColor: Colors.green)
     );
-  }
-
-  Future<bool> _isPasswordReused(String email, String password) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final key = 'history_${email.toLowerCase()}';
-      final history = prefs.getStringList(key) ?? [];
-      final hashed = sha256.convert(utf8.encode(password)).toString();
-      return history.contains(hashed);
-    } catch (_) {
-      return false;
-    }
-  }
-
-  Future<void> _savePasswordToHistory(String email, String password) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final key = 'history_${email.toLowerCase()}';
-      final history = prefs.getStringList(key) ?? [];
-      final hashed = sha256.convert(utf8.encode(password)).toString();
-      
-      history.insert(0, hashed);
-      if (history.length > 3) {
-        history.removeRange(3, history.length);
-      }
-      await prefs.setStringList(key, history);
-    } catch (_) {}
   }
 
   Future<void> _submit() async {
@@ -93,9 +49,9 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
       return;
     }
 
-    if (newP.length < 6) {
+    if (newP.runes.length < 12) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Password must be at least 6 characters')));
+          const SnackBar(content: Text('Password must be at least 12 characters')));
       return;
     }
 
@@ -112,30 +68,23 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
     }
 
     final email = Session.instance.email ?? '';
-    final reused = await _isPasswordReused(email, newP);
-    if (reused) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Security Alert: Cannot reuse any of your last 3 passwords'), backgroundColor: _maroon));
-      return;
-    }
-
     setState(() => _loading = true);
     try {
-      final success = await LocalDb.instance.changePassword(
+      final problem = await LocalDb.instance.changePassword(
         email,
         oldP,
         newP,
       );
 
       if (mounted) {
-        if (success) {
-          await _savePasswordToHistory(email, newP);
+        if (problem == null) {
+          if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Password updated successfully')));
+              const SnackBar(content: Text('Password updated')));
           Navigator.pop(context);
         } else {
           ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Current password is incorrect')));
+              SnackBar(content: Text(problem)));
         }
       }
     } catch (e) {
@@ -150,28 +99,30 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.palette;
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: palette.paper,
       appBar: AppBar(
-        title: const Text('Change Password', 
-            style: TextStyle(color: _text, fontSize: 18, fontWeight: FontWeight.w600)),
-        backgroundColor: _bg,
+        title: Text('Change Password',
+            style: TextStyle(color: palette.ink, fontSize: 18, fontWeight: FontWeight.w600)),
+        backgroundColor: palette.paper,
         elevation: 0,
         centerTitle: true,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: _text, size: 20),
+          icon: Icon(Icons.arrow_back_ios_new_rounded, color: palette.ink, size: 20),
           onPressed: () => Navigator.pop(context),
         ),
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Security Update', 
-              style: TextStyle(color: _text, fontSize: 24, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 8),
-          const Text('Please enter your current password to authorize a change.',
-              style: TextStyle(color: _muted, fontSize: 14)),
-          const SizedBox(height: 32),
+        padding: const EdgeInsets.all(16),
+        child: Center(child: Container(
+          constraints: const BoxConstraints(maxWidth: 480),
+          padding: const EdgeInsets.all(20),
+          decoration: palette.panel,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const SectionLead('Change password', icon: Icons.lock_outline_rounded,
+              detail: 'Enter your current password and choose a new one.'),
+          const SizedBox(height: 26),
 
           _buildField('Current Password', _oldPassController, _obscureOld, () {
             setState(() => _obscureOld = !_obscureOld);
@@ -190,39 +141,40 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
             child: ElevatedButton(
               onPressed: _loading ? null : _submit,
               style: ElevatedButton.styleFrom(
-                backgroundColor: _maroon,
+                backgroundColor: palette.action, disabledBackgroundColor: palette.actionDeep,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                 elevation: 0,
               ),
               child: _loading 
-                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                ? const SizedBox(width: 20, height: 20, child: EqualizerBars(color: Colors.white, semanticsLabel: 'Updating password'))
                 : const Text('Update Password', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             ),
           ),
-        ]),
+        ]))),
       ),
     );
   }
 
   Widget _buildField(String label, TextEditingController controller, bool obscure, VoidCallback? onToggle) {
+    final palette = context.palette;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.w600)),
+          Text(label, style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.w600)),
           if (label == 'New Password')
             GestureDetector(
               onTap: _suggestPassphrase,
-              child: const Row(
+              child: Row(mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.vpn_key_rounded, color: _gold, size: 12),
+                  Icon(Icons.vpn_key_rounded, color: palette.gold, size: 12),
                   SizedBox(width: 4),
                   Text(
                     'Suggest Password',
                     style: TextStyle(
-                      color: _gold,
-                      fontSize: 11,
+                      color: palette.gold,
+                      fontSize: 12,
                       fontWeight: FontWeight.bold,
                       decoration: TextDecoration.underline,
                     ),
@@ -235,9 +187,9 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
       const SizedBox(height: 8),
       Container(
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: palette.surface,
           borderRadius: BorderRadius.circular(16),
-          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 10, offset: const Offset(0, 4))],
+          boxShadow: [BoxShadow(color: Colors.black.withAlpha((255 * 0.03).round()), blurRadius: 10, offset: const Offset(0, 4))],
         ),
         child: TextField(
           controller: controller,
@@ -247,9 +199,9 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
             contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
             border: InputBorder.none,
             hintText: '••••••••',
-            hintStyle: TextStyle(color: _muted.withOpacity(0.5)),
+            hintStyle: TextStyle(color: palette.secondary),
             suffixIcon: onToggle != null 
-              ? IconButton(icon: Icon(obscure ? Icons.visibility_off_rounded : Icons.visibility_rounded, color: _muted, size: 20), onPressed: onToggle)
+              ? IconButton(icon: Icon(obscure ? Icons.visibility_off_rounded : Icons.visibility_rounded, color: palette.secondary, size: 20), onPressed: onToggle)
               : null,
           ),
         ),

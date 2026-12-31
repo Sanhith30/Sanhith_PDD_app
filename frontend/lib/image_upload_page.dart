@@ -1,6 +1,8 @@
+import 'design.dart';
 import 'dart:io';
+import 'package:file_selector/file_selector.dart' show openFile, XTypeGroup;
+import 'lesion_image.dart';
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -10,8 +12,8 @@ import 'db/local_db.dart';
 import 'ml/risk_scorer.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  IMAGE UPLOAD PAGE  —  "Surgical Luxury"
-//  Logic: local image copy + on-device AI scoring — no Cloudinary, no Render.com
+//  IMAGE UPLOAD PAGE  ·  "Surgical Luxury"
+//  Preview the selected image and submit it with the case for scoring.
 // ─────────────────────────────────────────────────────────────────────────────
 
 class ImageUploadPage extends StatefulWidget {
@@ -24,20 +26,9 @@ class ImageUploadPage extends StatefulWidget {
 class _ImageUploadPageState extends State<ImageUploadPage>
     with SingleTickerProviderStateMixin {
 
-  // ── Palette ───────────────────────────────────────────────────────────────
-  static const Color _bg      = Color(0xFFFAF7F4);
-  static const Color _surface = Color(0xFFFFFFFF);
-  static const Color _maroon  = Color(0xFF7B1E3A);
-  static const Color _maroonD = Color(0xFF5C1028);
-  static const Color _gold    = Color(0xFFC9A84C);
-  static const Color _muted   = Color(0xFF9E8A8F);
-  static const Color _border  = Color(0xFFE8DDD8);
-  static const Color _text    = Color(0xFF1E0A10);
-
-  File? _selectedImage;
   Uint8List? _selectedImageBytes;
   String? _selectedImageName;
-  bool get _hasImage => kIsWeb ? _selectedImageBytes != null : _selectedImage != null;
+  bool get _hasImage => _selectedImageBytes != null;
   bool  _isAnalyzing = false;
   String _step = '';
 
@@ -50,7 +41,7 @@ class _ImageUploadPageState extends State<ImageUploadPage>
   void initState() {
     super.initState();
     _revealController = AnimationController(
-        duration: const Duration(milliseconds: 600), vsync: this)
+        duration: const Duration(milliseconds: 160), vsync: this)
       ..forward();
     _fadeAnim = Tween<double>(begin: 0.0, end: 1.0).animate(
         CurvedAnimation(parent: _revealController, curve: Curves.easeOut));
@@ -66,45 +57,32 @@ class _ImageUploadPageState extends State<ImageUploadPage>
   //  IMAGE PICK
   // ══════════════════════════════════════════════════════════════════════════
 
-  Future<void> _pickImage(ImageSource source) async {
+  Future<void> _pickImage(ImageSource? source) async {
     try {
-      final XFile? picked =
-          await _picker.pickImage(source: source, imageQuality: 80);
-      if (picked != null) {
-        if (kIsWeb) {
-          final bytes = await picked.readAsBytes();
-          setState(() {
-            _selectedImageBytes = bytes;
-            _selectedImageName = picked.name;
-          });
-        } else {
-          setState(() => _selectedImage = File(picked.path));
-        }
-      }
-    } catch (e) {
-      _showError('Error capturing image: $e');
+      final picked = source == null
+          ? await openFile(acceptedTypeGroups: const [
+              XTypeGroup(label: 'Images', mimeTypes: ['image/jpeg', 'image/png', 'image/webp']),
+            ])
+          : await _picker.pickImage(source: source, imageQuality: 80);
+      if (picked == null || !mounted) return;
+      final bytes = await readLesionImage(picked);
+      if (!mounted) return;
+      setState(() {
+        _selectedImageBytes = bytes;
+        _selectedImageName = picked.name;
+      });
+    } on FormatException catch (e) {
+      if (mounted) _showError(e.message);
+    } catch (_) {
+      if (mounted) _showError('Could not open image. Check access and try again.');
     }
   }
 
-  // ══════════════════════════════════════════════════════════════════════════
-  //  ANALYSE — local scoring, no network calls
-  // ══════════════════════════════════════════════════════════════════════════
-
   Future<void> _analyzeLocal(int caseId) async {
     if (!_hasImage) return;
-    setState(() { _isAnalyzing = true; _step = 'Saving image…'; });
+    setState(() { _isAnalyzing = true; _step = 'Loading clinical data…'; });
 
     try {
-      String? dest;
-      // 1. Copy image to app documents folder
-      if (!kIsWeb) {
-        final dir  = await getApplicationDocumentsDirectory();
-        dest = p.join(dir.path, 'ulcer_$caseId.jpg');
-        await _selectedImage!.copy(dest);
-      }
-
-      // 2. Load clinical data from backend API
-      setState(() => _step = 'Loading clinical data…');
       final caseData = await LocalDb.instance.getCase(caseId);
       if (caseData == null) {
         _showError('Case not found in database.'); return;
@@ -128,11 +106,14 @@ class _ImageUploadPageState extends State<ImageUploadPage>
 
       final patientId = (caseData['patient_id'] ?? '').toString();
       final patientData = await LocalDb.instance.getPatient(patientId);
-      final int age  = (patientData?['age'] as int?) ?? 45;
-      final String sex = (patientData?['sex'] as String?) ?? 'Male';
+      final age = patientData?['age'];
+      final sex = patientData?['sex'];
+      if (age is! int || age <= 0 || sex is! String || sex.trim().isEmpty) {
+        throw Exception('Check patient age and sex, then retry.');
+      }
 
       // 3. Run Multi-Modal AI analysis (Clinical AI + Image Deep Learning)
-      setState(() => _step = 'Running Multi-Modal AI analysis…');
+      setState(() => _step = 'Analyzing the image and clinical findings…');
 
       // Flatten the clinical data for the AI model
       final flattenedClinical = {
@@ -172,29 +153,35 @@ class _ImageUploadPageState extends State<ImageUploadPage>
       final result = await RiskScorer.predictFull(
         caseId: caseId,
         clinicalData: flattenedClinical,
-        imageFile: kIsWeb ? null : _selectedImage,
-        imageBytes: kIsWeb ? _selectedImageBytes : null,
-        fileName: kIsWeb ? _selectedImageName : null,
+        imageFile: null,
+        imageBytes: _selectedImageBytes,
+        fileName: _selectedImageName,
       );
 
       // 4. Save result to backend API
       setState(() => _step = 'Saving results…');
-      final imagePathToSave = (result.serverImagePath != null && result.serverImagePath!.isNotEmpty)
-          ? result.serverImagePath!
-          : (dest ?? '');
+      // Compatibility with servers that require a separate save request.
+      if (!result.saved) {
+        var imagePathToSave = result.serverImagePath ?? '';
+        if (imagePathToSave.isEmpty && !kIsWeb) {
+          final dir = await getApplicationDocumentsDirectory();
+          imagePathToSave = p.join(dir.path, 'ulcer_$caseId.jpg');
+          await File(imagePathToSave).writeAsBytes(_selectedImageBytes!);
+        }
 
-      await LocalDb.instance.completeCase(
-        caseId:              caseId,
-        imagePath:           imagePathToSave,
-        riskScore:           result.score,
-        clinicalScore:       result.clinicalScore,
-        visualScore:         result.visualScore,
-        riskCategory:        result.category,
-        biopsyRecommendation:result.recommendation,
-        confidence:          result.confidence,
-        riskExplanation:     result.explanation,
-        clinicalSuggestions: result.suggestions,
-      );
+        await LocalDb.instance.completeCase(
+          caseId:              caseId,
+          imagePath:           imagePathToSave,
+          riskScore:           result.score,
+          clinicalScore:       result.clinicalScore,
+          visualScore:         result.visualScore,
+          riskCategory:        result.category,
+          biopsyRecommendation:result.recommendation,
+          confidence:          result.confidence,
+          riskExplanation:     result.explanation,
+          clinicalSuggestions: result.suggestions,
+        );
+      }
 
       if (mounted) {
         Navigator.pushReplacementNamed(context, '/ai_result',
@@ -215,7 +202,7 @@ class _ImageUploadPageState extends State<ImageUploadPage>
         const SizedBox(width: 8),
         Expanded(child: Text(msg, style: const TextStyle(color: Colors.white))),
       ]),
-      backgroundColor: _maroon,
+      backgroundColor: context.palette.action,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       margin: const EdgeInsets.all(16),
@@ -233,7 +220,7 @@ class _ImageUploadPageState extends State<ImageUploadPage>
         ModalRoute.of(context)!.settings.arguments as int;
 
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: context.palette.paper,
       body: FadeTransition(
         opacity: _fadeAnim,
         child: Column(
@@ -258,111 +245,45 @@ class _ImageUploadPageState extends State<ImageUploadPage>
     );
   }
 
-  Widget _buildHeader(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-            colors: [_maroonD, _maroon],
-            begin: Alignment.topLeft, end: Alignment.bottomRight),
-        borderRadius: BorderRadius.only(
-          bottomLeft:  Radius.circular(28),
-          bottomRight: Radius.circular(28),
-        ),
-      ),
-      child: SafeArea(
-        bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 16, 20),
-          child: Row(children: [
-            IconButton(
-              onPressed: () => Navigator.pop(context),
-              icon: const Icon(Icons.arrow_back_ios_new_rounded,
-                  color: Colors.white, size: 18),
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                const Text('Capture Lesion',
-                    style: TextStyle(color: Colors.white, fontSize: 17,
-                        fontWeight: FontWeight.w600)),
-                Text('Photograph the oral ulcer clearly',
-                    style: TextStyle(color: Colors.white.withOpacity(0.60),
-                        fontSize: 11.5)),
-              ]),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.12),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: _gold.withOpacity(0.35), width: 1),
-              ),
-              child: Text('Step 2 of 2',
-                  style: TextStyle(color: _gold.withOpacity(0.90),
-                      fontSize: 10, fontWeight: FontWeight.w700)),
-            ),
-          ]),
-        ),
-      ),
-    );
-  }
+  Widget _buildHeader(BuildContext context) => const WorkflowHeader(
+    title: 'Capture Lesion',
+    detail: 'Check the photo before analysis.',
+    step: 2,
+  );
 
   Widget _buildImageCard() {
+    final palette = context.palette;
     return Container(
-      height: 300, width: double.infinity,
+      height: 294, width: double.infinity,
       decoration: BoxDecoration(
-        color: _surface, borderRadius: BorderRadius.circular(22),
+        color: _hasImage ? palette.photoMat : palette.field, borderRadius: Sentry.panelRadius,
         border: Border.all(
             color: _hasImage
-                ? _maroon.withOpacity(0.3) : _border,
+                ? palette.brand.withAlpha((255 * 0.3).round()) : palette.line,
             width: _hasImage ? 1.5 : 1.0),
-        boxShadow: [BoxShadow(color: _maroon.withOpacity(0.07),
+        boxShadow: [BoxShadow(color: palette.brand.withAlpha((255 * 0.07).round()),
             blurRadius: 20, offset: const Offset(0, 6))],
       ),
       child: _hasImage
           ? ClipRRect(
               borderRadius: BorderRadius.circular(21),
-              child: Stack(fit: StackFit.expand, children: [
-                kIsWeb 
-                    ? Image.memory(_selectedImageBytes!, fit: BoxFit.cover)
-                    : Image.file(_selectedImage!, fit: BoxFit.cover),
-                Positioned(
-                  top: 12, right: 12,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF2E7D32),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Row(children: [
-                      Icon(Icons.check_rounded, color: Colors.white, size: 12),
-                      SizedBox(width: 4),
-                      Text('Image ready', style: TextStyle(color: Colors.white,
-                          fontSize: 10, fontWeight: FontWeight.w700)),
-                    ]),
-                  ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Expanded(child: Image.memory(_selectedImageBytes!, fit: BoxFit.contain)),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 9),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Icon(Icons.check_circle_outline_rounded, color: Sentry.champagne, size: 17),
+                    SizedBox(width: 7),
+                    Text('Image ready', style: TextStyle(
+                        color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                  ]),
                 ),
               ]),
             )
-          : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Container(width: 72, height: 72,
-                  decoration: BoxDecoration(
-                    color: _maroon.withOpacity(0.07),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(Icons.add_a_photo_outlined,
-                      size: 32, color: _maroon.withOpacity(0.5))),
-              const SizedBox(height: 16),
-              Text('No image selected',
-                  style: TextStyle(color: _muted, fontSize: 15,
-                      fontWeight: FontWeight.w500)),
-              const SizedBox(height: 6),
-              Text('Tap Camera or Gallery below',
-                  style: TextStyle(color: _muted.withOpacity(0.6),
-                      fontSize: 12)),
-            ]),
+          : const PhotoPlaceholder(
+              title: 'No image selected',
+              detail: 'Take a photo or select one from your device.',
+            ),
     );
   }
 
@@ -378,10 +299,17 @@ class _ImageUploadPageState extends State<ImageUploadPage>
         Icons.photo_library_rounded, 'Gallery',
         _isAnalyzing ? null : () => _pickImage(ImageSource.gallery),
       )),
+      if (defaultTargetPlatform == TargetPlatform.android)
+        IconButton(
+          tooltip: 'Choose from Files',
+          icon: Icon(Icons.folder_open_rounded, color: context.palette.brand),
+          onPressed: _isAnalyzing ? null : () => _pickImage(null),
+        ),
     ]);
   }
 
   Widget _buildPickerBtn(IconData icon, String label, VoidCallback? onTap) {
+    final palette = context.palette;
     return Semantics(
       label: label,
       button: true,
@@ -390,16 +318,16 @@ class _ImageUploadPageState extends State<ImageUploadPage>
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 16),
           decoration: BoxDecoration(
-            color: _surface, borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: _border, width: 1.2),
-            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04),
+            color: palette.surface, borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: palette.line, width: 1.2),
+            boxShadow: [BoxShadow(color: Colors.black.withAlpha((255 * 0.04).round()),
                 blurRadius: 10, offset: const Offset(0, 3))],
           ),
           child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Icon(icon, color: _maroon, size: 20),
+            Icon(icon, color: palette.brand, size: 20),
             const SizedBox(width: 8),
-            Text(label, style: const TextStyle(color: _maroon, fontSize: 14,
-                fontWeight: FontWeight.w600)),
+            Flexible(child: Text(label, style: TextStyle(color: palette.brand, fontSize: 14,
+                fontWeight: FontWeight.w600))),
           ]),
         ),
       ),
@@ -407,6 +335,7 @@ class _ImageUploadPageState extends State<ImageUploadPage>
   }
 
   Widget _buildGuidanceCard() {
+    final palette = context.palette;
     final tips = [
       ('Good lighting',        Icons.wb_sunny_outlined),
       ('Clear focus on ulcer', Icons.center_focus_strong_outlined),
@@ -415,24 +344,20 @@ class _ImageUploadPageState extends State<ImageUploadPage>
     ];
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: _surface, borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: _border),
-      ),
+      decoration: palette.panel,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Container(
             padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
-              color: _gold.withOpacity(0.12),
+              color: palette.gold.withAlpha((255 * 0.12).round()),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Icon(Icons.tips_and_updates_outlined,
-                color: _gold.withOpacity(0.85), size: 16),
+                color: palette.wine, size: 18),
           ),
           const SizedBox(width: 10),
-          const Text('Photography Tips', style: TextStyle(color: _text,
-              fontSize: 13, fontWeight: FontWeight.w600)),
+          Flexible(child: Text('Photography tips', style: palette.section)),
         ]),
         const SizedBox(height: 14),
         Wrap(
@@ -442,15 +367,15 @@ class _ImageUploadPageState extends State<ImageUploadPage>
             child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
-              color: const Color(0xFFF7F3F0),
+              color: palette.field,
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: _border),
+              border: Border.all(color: palette.line),
             ),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(tip.$2, size: 13, color: _muted),
+              Icon(tip.$2, size: 13, color: palette.secondary),
               const SizedBox(width: 5),
-              Text(tip.$1, style: const TextStyle(color: _muted, fontSize: 11.5,
-                  fontWeight: FontWeight.w500)),
+              Flexible(child: Text(tip.$1, style: TextStyle(color: palette.secondary, fontSize: 12,
+                  fontWeight: FontWeight.w500))),
             ]),
           ))).toList(),
         ),
@@ -459,30 +384,21 @@ class _ImageUploadPageState extends State<ImageUploadPage>
   }
 
   Widget _buildAnalyzeButton(int caseId) {
+    final palette = context.palette;
     final bool canAnalyze = _hasImage && !_isAnalyzing;
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 30),
-      decoration: BoxDecoration(
-        color: _surface,
-        border: Border(top: BorderSide(color: _border, width: 1)),
-      ),
+      decoration: palette.dock,
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         if (_isAnalyzing) ...[
-          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            SizedBox(width: 14, height: 14,
-                child: CircularProgressIndicator(
-                    strokeWidth: 1.5,
-                    color: _gold.withOpacity(0.7))),
-            const SizedBox(width: 10),
-            Text(_step, style: TextStyle(color: _muted, fontSize: 12,
-                fontWeight: FontWeight.w500)),
-          ]),
+          Semantics(liveRegion: true, child: Text(_step, textAlign: TextAlign.center,
+            style: TextStyle(color: palette.secondary, fontSize: 14, fontWeight: FontWeight.w500))),
           const SizedBox(height: 10),
         ],
         SizedBox(
           width: double.infinity, height: 52,
           child: Semantics(
-            label: !_hasImage ? 'Select an image first' : 'Process AI Analysis',
+            label: _isAnalyzing ? _step : !_hasImage ? 'Select an image first' : 'Analyze image',
             button: true,
             enabled: canAnalyze,
             child: Material(
@@ -493,23 +409,21 @@ class _ImageUploadPageState extends State<ImageUploadPage>
               child: Ink(
                 decoration: BoxDecoration(
                   gradient: canAnalyze
-                      ? const LinearGradient(
-                          colors: [_maroon, _maroonD],
+                      ? LinearGradient(
+                          colors: [palette.action, palette.actionDeep],
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight)
                       : null,
-                  color: canAnalyze ? null : _border,
+                  color: canAnalyze ? null : palette.line,
                   borderRadius: BorderRadius.circular(14),
                   boxShadow: canAnalyze
-                      ? [BoxShadow(color: _maroon.withOpacity(0.35),
+                      ? [BoxShadow(color: palette.brand.withAlpha((255 * 0.18).round()),
                           blurRadius: 16, offset: const Offset(0, 6))]
                       : [],
                 ),
                 child: Center(
                   child: _isAnalyzing
-                      ? const SizedBox(width: 22, height: 22,
-                          child: CircularProgressIndicator(
-                              color: Colors.white, strokeWidth: 2))
+                      ? EqualizerBars(color: palette.wine, semanticsLabel: 'Analyzing image')
                       : Row(mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                           Icon(
@@ -517,20 +431,20 @@ class _ImageUploadPageState extends State<ImageUploadPage>
                                 ? Icons.camera_alt_outlined
                                 : Icons.psychology_rounded,
                             color: !_hasImage
-                                ? _muted : Colors.white,
+                                ? palette.secondary : Colors.white,
                             size: 20),
                           const SizedBox(width: 10),
-                          Text(
+                          Flexible(child: Text(
                             !_hasImage
-                                ? 'Select an image first'
-                                : 'Process AI Analysis',
+                                ? 'Select an image'
+                                : 'Analyze image',
                             style: TextStyle(
                               color: !_hasImage
-                                  ? _muted : Colors.white,
+                                  ? palette.secondary : Colors.white,
                               fontSize: 15,
                               fontWeight: FontWeight.w600,
                             ),
-                          ),
+                          )),
                           if (_hasImage) ...[
                             const SizedBox(width: 8),
                             const Icon(Icons.arrow_forward_rounded,

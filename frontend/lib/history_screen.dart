@@ -1,3 +1,4 @@
+import 'design.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -11,7 +12,7 @@ import 'package:printing/printing.dart';
 import 'package:path_provider/path_provider.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  HISTORY SCREEN  —  "Surgical Luxury"
+//  HISTORY SCREEN  ·  "Surgical Luxury"
 //  Reads from PostgreSQL backend API
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -23,14 +24,6 @@ class HistoryScreen extends StatefulWidget {
 }
 
 class _HistoryScreenState extends State<HistoryScreen> {
-  static const Color _maroon = Color(0xFF7B1E3A);
-  static const Color _maroonD = Color(0xFF5C1028);
-  static const Color _gold = Color(0xFFC9A84C);
-  static const Color _muted = Color(0xFF9E8A8F);
-  static const Color _bg = Color(0xFFFAF7F4);
-  static const Color _surface = Color(0xFFFFFFFF);
-  static const Color _text = Color(0xFF1E0A10);
-  static const Color _border = Color(0xFFE8DDD8);
 
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
@@ -95,13 +88,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
       firstDate: DateTime(2020),
       lastDate: DateTime.now().add(const Duration(days: 1)),
       builder: (context, child) {
+        if (context.palette.isDark) return child!;
         return Theme(
           data: Theme.of(context).copyWith(
             colorScheme: const ColorScheme.light(
-              primary: _maroon,
+              primary: Sentry.brand,
               onPrimary: Colors.white,
-              surface: _bg,
-              onSurface: _text,
+              surface: Sentry.paper,
+              onSurface: Sentry.ink,
             ),
           ),
           child: child!,
@@ -138,9 +132,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
       spans.add(TextSpan(
         text: text.substring(index, index + matches.length),
         style: baseStyle.copyWith(
-          color: _gold, 
+          color: context.palette.gold,
           fontWeight: FontWeight.bold,
-          backgroundColor: _maroon.withOpacity(0.08),
+          backgroundColor: context.palette.action.withAlpha((255 * 0.08).round()),
         ),
       ));
       start = index + matches.length;
@@ -154,14 +148,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   Widget _buildClinicalChip({required String label, required bool isActive, required VoidCallback onTap}) {
     return GestureDetector(
-      onTap: onTap,
+      onTap: () {
+        SentryMotion.select(context);
+        onTap();
+      },
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
+        duration: SentryMotion.timing(context, 200),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
         decoration: BoxDecoration(
-          color: isActive ? _gold : Colors.white.withOpacity(0.15),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: isActive ? _gold : Colors.white.withOpacity(0.3)),
+          color: isActive ? context.palette.gold : Colors.white.withAlpha((255 * 0.15).round()),
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: isActive ? context.palette.gold : Colors.white.withAlpha((255 * 0.3).round())),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -169,14 +166,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
             Text(
               label,
               style: TextStyle(
-                color: isActive ? _text : Colors.white,
-                fontSize: 10.5,
+                color: isActive ? Sentry.ink : Colors.white,
+                fontSize: 12,
                 fontWeight: FontWeight.w700,
               ),
             ),
             if (isActive) ...[
               const SizedBox(width: 4),
-              Icon(Icons.close_rounded, color: _text, size: 12),
+              const Icon(Icons.close_rounded, color: Sentry.ink, size: 12),
             ],
           ],
         ),
@@ -185,9 +182,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   PreferredSizeWidget _buildAppBar(List<Map<String, dynamic>> filteredCases) {
+    final palette = context.palette;
     if (_selectedCaseIds.isNotEmpty) {
       return AppBar(
-        backgroundColor: _maroonD,
+        backgroundColor: palette.actionDeep,
         elevation: 2,
         leading: IconButton(
           icon: const Icon(Icons.close_rounded, color: Colors.white),
@@ -226,8 +224,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
 
     return AppBar(
-      backgroundColor: _maroon,
+      backgroundColor: palette.actionDeep,
       elevation: 0,
+      toolbarHeight: 64,
       title: const Text('Patient History',
           style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
       iconTheme: const IconThemeData(color: Colors.white),
@@ -243,7 +242,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         ),
         IconButton(
           icon: Icon(_deduplicate ? Icons.people_outline_rounded : Icons.history_rounded, size: 20),
-          tooltip: _deduplicate ? 'Show All Visits Timeline' : 'Show Deduplicated Patients Only',
+          tooltip: _deduplicate ? 'Show All Visits Timeline' : 'Latest case per patient',
           onPressed: () {
             setState(() {
               _deduplicate = !_deduplicate;
@@ -253,7 +252,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         ),
         IconButton(
           icon: Icon(_selectedDateRange != null ? Icons.calendar_today_rounded : Icons.calendar_month_outlined, 
-              color: _selectedDateRange != null ? _gold : Colors.white, size: 20),
+              color: _selectedDateRange != null ? palette.gold : Colors.white, size: 20),
           tooltip: 'Filter by Date Range',
           onPressed: _selectDateRange,
         ),
@@ -268,6 +267,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.palette;
     List<Map<String, dynamic>> filtered = _allCases;
     
     // Apply risk filter
@@ -329,26 +329,31 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
 
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: palette.paper,
       appBar: _buildAppBar(filtered),
       body: Column(
         children: [
           // Search Bar and Filters
-          Container(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            color: _maroon,
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .42),
+            child: SingleChildScrollView(child:           Container(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+            decoration: BoxDecoration(
+              color: palette.actionDeep,
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(22)),
+            ),
             child: Column(
               children: [
                 TextField(
                   controller: _searchController,
                   onChanged: (v) => setState(() => _searchQuery = v.trim()),
                   decoration: InputDecoration(
-                    hintText: 'Search by Patient Name, ID, or Doctor...',
-                    hintStyle: const TextStyle(color: Colors.white70, fontSize: 13),
-                    prefixIcon: const Icon(Icons.search, color: Colors.white70, size: 18),
+                    hintText: 'Search by patient, ID or doctor',
+                    hintStyle: TextStyle(color: palette.secondary, fontSize: 13),
+                    prefixIcon: Icon(Icons.search, color: palette.secondary, size: 18),
                     suffixIcon: _searchQuery.isNotEmpty
                         ? IconButton(
-                            icon: const Icon(Icons.clear, color: Colors.white70, size: 18),
+                            icon: Icon(Icons.clear, color: palette.secondary, size: 18),
                             onPressed: () {
                               _searchController.clear();
                               setState(() => _searchQuery = '');
@@ -356,84 +361,73 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           )
                         : null,
                     filled: true,
-                    fillColor: Colors.white.withOpacity(0.15),
+                    fillColor: palette.surface,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
                       borderSide: BorderSide.none,
                     ),
                     contentPadding: const EdgeInsets.symmetric(vertical: 0),
                   ),
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: TextStyle(color: palette.ink, fontSize: 14),
                 ),
                 const SizedBox(height: 10),
                 // Filter chips
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
+                Wrap(spacing:4,runSpacing:7,children: [
                       for (final chip in ['ALL', 'HIGH', 'INTERMEDIATE', 'LOW'])
                         Padding(
-                          padding: const EdgeInsets.only(right: 8),
+                          padding: const EdgeInsets.only(right: 4),
                           child: GestureDetector(
-                            onTap: () => setState(() => _filterRisk = chip),
+                            onTap: () {
+                              if (_filterRisk != chip) SentryMotion.select(context);
+                              setState(() => _filterRisk = chip);
+                            },
                             child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 200),
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                              duration: SentryMotion.timing(context, 200),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                               decoration: BoxDecoration(
-                                color: _filterRisk == chip ? Colors.white : Colors.white.withOpacity(0.15),
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(color: Colors.white.withOpacity(0.3)),
+                                color: _filterRisk == chip ? palette.surface : Colors.white.withAlpha(16),
+                                borderRadius: BorderRadius.circular(9),
+                                border: Border.all(color: Colors.white.withAlpha((255 * 0.3).round())),
                               ),
                               child: Text(
                                 chip,
                                 style: TextStyle(
-                                  color: _filterRisk == chip ? _maroon : Colors.white,
-                                  fontSize: 11.5,
+                                  color: _filterRisk == chip ? palette.brand : Colors.white,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
                             ),
                           ),
                         ),
-                    ],
-                  ),
-                ),
+                    ]),
                 const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
+                Wrap(spacing:4,runSpacing:7,children: [
                       _buildClinicalChip(
-                        label: '⚠️ Biopsy Rec.',
+                        label: 'Biopsy',
                         isActive: _filterBiopsy,
                         onTap: () => setState(() => _filterBiopsy = !_filterBiopsy),
                       ),
-                      const SizedBox(width: 8),
                       _buildClinicalChip(
-                        label: '🩸 Bleeding',
+                        label: 'Bleeding',
                         isActive: _filterBleeding,
                         onTap: () => setState(() => _filterBleeding = !_filterBleeding),
                       ),
-                      const SizedBox(width: 8),
                       _buildClinicalChip(
-                        label: '🔬 Induration',
+                        label: 'Induration',
                         isActive: _filterInduration,
                         onTap: () => setState(() => _filterInduration = !_filterInduration),
                       ),
-                    ],
-                  ),
-                ),
+                    ]),
                 const SizedBox(height: 10),
               ],
             ),
-          ),
+          ))),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator(color: _maroon))
-                : RefreshIndicator(
+                ? Center(child: EqualizerBars(color: palette.brand, semanticsLabel: 'Loading case history'))
+                : EqualizerRefresh(
                     onRefresh: _loadCases,
-                    color: _maroon,
-                    backgroundColor: _bg,
                     child: filtered.isEmpty
                         ? SingleChildScrollView(
                             physics: const AlwaysScrollableScrollPhysics(),
@@ -452,9 +446,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         : _isGridView
                             ? GridView.builder(
                                 physics: const AlwaysScrollableScrollPhysics(),
-                                padding: const EdgeInsets.all(16),
-                                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: 2,
+                                padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+                                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: (MediaQuery.sizeOf(context).width ~/ 210).clamp(2, 6).toInt(),
                                   crossAxisSpacing: 12,
                                   mainAxisSpacing: 12,
                                   childAspectRatio: 0.82,
@@ -464,7 +458,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                               )
                             : ListView.builder(
                                 physics: const AlwaysScrollableScrollPhysics(),
-                                padding: const EdgeInsets.all(16),
+                                padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                                 itemCount: filtered.length,
                                 itemBuilder: (context, index) => _buildHistoryCard(filtered[index], filtered),
                               ),
@@ -476,17 +470,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Widget _buildHistoryCard(Map<String, dynamic> c, List<Map<String, dynamic>> filteredList) {
+    final palette = context.palette;
     final int caseId = (c['id'] as num?)?.toInt() ?? 0;
     final bool isSelected = _selectedCaseIds.contains(caseId);
 
     final String risk = (c['risk_category'] ?? 'PENDING').toString();
     Color riskColor = risk.toUpperCase().contains('HIGH')
-        ? const Color(0xFFC62828)
+        ? palette.high
         : risk.toUpperCase().contains('INTERMEDIATE')
-            ? const Color(0xFFE65100)
+            ? palette.intermediate
             : risk.toUpperCase().contains('LOW')
-                ? const Color(0xFF2E7D32)
-                : Colors.grey;
+                ? palette.low
+                : palette.subtle;
 
     final int ms = (c['created_at'] as num?)?.toInt() ?? 0;
     final DateTime dt = DateTime.fromMillisecondsSinceEpoch(ms);
@@ -499,15 +494,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return Card(
       margin: EdgeInsets.only(bottom: _compactView ? 6 : 12),
       elevation: isSelected ? 3 : 0,
-      color: isSelected ? riskColor.withOpacity(0.04) : _surface,
+      color: isSelected ? Color.alphaBlend(riskColor.withValues(alpha: .075), palette.surface) : palette.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(
           color: isSelected 
               ? riskColor 
               : risk.toUpperCase().contains('HIGH')
-                  ? const Color(0xFFC62828).withOpacity(0.2)
-                  : _border, 
+                  ? palette.high.withAlpha((255 * 0.2).round())
+                  : palette.line,
           width: isSelected ? 2 : 1,
         ),
       ),
@@ -519,7 +514,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             if (_selectedCaseIds.isNotEmpty)
               Checkbox(
                 value: isSelected,
-                activeColor: _maroon,
+                activeColor: palette.brand,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
                 onChanged: (val) {
                   setState(() {
@@ -538,25 +533,25 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   width: _compactView ? 40 : 54,
                   height: _compactView ? 40 : 54,
                   decoration: BoxDecoration(
-                    color: _bg,
+                    color: palette.paper,
                     border: Border.all(
-                      color: risk.toUpperCase().contains('HIGH') ? const Color(0xFFC62828) : Colors.transparent,
+                      color: risk.toUpperCase().contains('HIGH') ? palette.high : Colors.transparent,
                       width: 1.5,
                     ),
                   ),
                   child: imagePath.isEmpty
-                      ? const Icon(Icons.image_not_supported, color: Colors.grey, size: 20)
+                      ? Icon(Icons.image_not_supported, color: palette.subtle, size: 20)
                       : (imagePath.startsWith('/static') || imagePath.startsWith('http'))
                           ? Image.network(
                               imagePath.startsWith('http') ? imagePath : '${LocalDb.baseUrl}$imagePath',
                               headers: const {'Bypass-Tunnel-Reminder': 'true'},
                               fit: BoxFit.cover,
                               errorBuilder: (context, error, stackTrace) =>
-                                  const Icon(Icons.broken_image, color: Colors.grey, size: 20),
+                                  Icon(Icons.broken_image, color: palette.subtle, size: 20),
                             )
                           : (!kIsWeb && File(imagePath).existsSync())
                               ? Image.file(File(imagePath), fit: BoxFit.cover)
-                              : const Icon(Icons.image_not_supported, color: Colors.grey, size: 20),
+                              : Icon(Icons.image_not_supported, color: palette.subtle, size: 20),
                 ),
               ),
           ],
@@ -567,7 +562,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               child: _highlightText(
                 c['patient_id']?.toString() ?? 'Unknown ID',
                 _searchQuery,
-                const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: _text),
+                TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: palette.ink),
               ),
             ),
             if (c['biopsy_recommendation']?.toString().toLowerCase().contains('biopsy') ?? false)
@@ -575,13 +570,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 margin: const EdgeInsets.only(left: 6),
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFC62828).withOpacity(0.08),
+                  color: palette.high.withAlpha((255 * 0.08).round()),
                   borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: const Color(0xFFC62828).withOpacity(0.3), width: 0.5),
+                  border: Border.all(color: palette.high.withAlpha((255 * 0.3).round()), width: 0.5),
                 ),
-                child: const Text(
-                  '⚠️ BIOPSY',
-                  style: TextStyle(color: Color(0xFFC62828), fontSize: 8, fontWeight: FontWeight.bold),
+                child: Text(
+                  'BIOPSY',
+                  style: TextStyle(color: palette.warningText, fontSize: 12, fontWeight: FontWeight.bold),
                 ),
               ),
           ],
@@ -593,20 +588,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
             _highlightText(
               c['patient_name']?.toString() ?? 'Unnamed Patient',
               _searchQuery,
-              const TextStyle(fontSize: 12.5, color: _muted),
+              TextStyle(fontSize: 12.5, color: palette.secondary),
             ),
             const SizedBox(height: 6),
             Row(
               children: [
-                Text(formattedDate, style: const TextStyle(fontSize: 10.5, color: Colors.grey)),
+                Text(formattedDate, style: TextStyle(fontSize: 12, color: palette.subtle)),
                 const SizedBox(width: 8),
-                const Text("•", style: TextStyle(color: Colors.grey, fontSize: 10)),
+                Text("•", style: TextStyle(color: palette.subtle, fontSize: 12)),
                 const SizedBox(width: 8),
                 Expanded(
                   child: _highlightText(
                     "Dr. ${c['doctor_name'] ?? 'Unknown'}",
                     _searchQuery,
-                    const TextStyle(fontSize: 10.5, color: _maroon, fontWeight: FontWeight.w600),
+                    TextStyle(fontSize: 12, color: palette.brand, fontWeight: FontWeight.w600),
                   ),
                 ),
               ],
@@ -621,7 +616,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       child: LinearProgressIndicator(
                         value: riskScore / 100.0,
                         minHeight: 5,
-                        backgroundColor: _border,
+                        backgroundColor: palette.line,
                         valueColor: AlwaysStoppedAnimation(riskColor),
                       ),
                     ),
@@ -629,7 +624,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   const SizedBox(width: 8),
                   Text(
                     '${riskScore.toStringAsFixed(0)}%',
-                    style: TextStyle(color: riskColor, fontSize: 10, fontWeight: FontWeight.bold),
+                    style: TextStyle(color: riskColor, fontSize: 12, fontWeight: FontWeight.bold),
                   ),
                 ],
               ),
@@ -648,16 +643,16 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       color: riskColor,
                       borderRadius: BorderRadius.circular(8),
                       boxShadow: [
-                        BoxShadow(color: riskColor.withOpacity(0.2), blurRadius: 4, offset: const Offset(0, 2)),
+                        BoxShadow(color: riskColor.withAlpha((255 * 0.2).round()), blurRadius: 4, offset: const Offset(0, 2)),
                       ],
                     ),
                     child: Text(
                       risk,
-                      style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.bold),
+                      style: TextStyle(color: palette.onAccent, fontSize: 9.5, fontWeight: FontWeight.bold),
                     ),
                   ),
                   const SizedBox(height: 6),
-                  const Icon(Icons.more_vert_rounded, size: 18, color: Colors.grey),
+                  Icon(Icons.more_vert_rounded, size: 18, color: palette.subtle),
                 ],
               ),
         onTap: () {
@@ -683,23 +678,25 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Widget _buildHistoryGridCard(Map<String, dynamic> c) {
+    final palette = context.palette;
     final int caseId = (c['id'] as num?)?.toInt() ?? 0;
     final bool isSelected = _selectedCaseIds.contains(caseId);
 
     final String risk = (c['risk_category'] ?? 'PENDING').toString();
     Color riskColor = risk.toUpperCase().contains('HIGH')
-        ? const Color(0xFFC62828)
+        ? palette.high
         : risk.toUpperCase().contains('INTERMEDIATE')
-            ? const Color(0xFFE65100)
+            ? palette.intermediate
             : risk.toUpperCase().contains('LOW')
-                ? const Color(0xFF2E7D32)
-                : Colors.grey;
+                ? palette.low
+                : palette.subtle;
 
     final String imagePath = (c['image_path'] ?? '').toString();
     final double riskScore = (c['risk_score'] as num?)?.toDouble() ?? 0.0;
 
-    return GestureDetector(
+    return PressSurface(child: GestureDetector(
       onTap: () {
+        SentryMotion.select(context);
         if (_selectedCaseIds.isNotEmpty) {
           setState(() {
             if (isSelected) {
@@ -713,24 +710,26 @@ class _HistoryScreenState extends State<HistoryScreen> {
         }
       },
       onLongPress: () {
+        SentryMotion.select(context);
         setState(() {
           _selectedCaseIds.add(caseId);
         });
       },
-      child: Container(
+      child: AnimatedContainer(
+        duration: SentryMotion.timing(context, 180),
         decoration: BoxDecoration(
-          color: _surface,
+          color: palette.surface,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
             color: isSelected 
                 ? riskColor 
                 : risk.toUpperCase().contains('HIGH')
-                    ? const Color(0xFFC62828).withOpacity(0.2)
-                    : _border,
+                    ? palette.high.withAlpha((255 * 0.2).round())
+                    : palette.line,
             width: isSelected ? 2.5 : 1,
           ),
           boxShadow: [
-            BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 10, offset: const Offset(0, 4))
+            BoxShadow(color: Colors.black.withAlpha((255 * 0.03).round()), blurRadius: 10, offset: const Offset(0, 4))
           ],
         ),
         clipBehavior: Clip.antiAlias,
@@ -739,8 +738,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
             Positioned.fill(
               child: imagePath.isEmpty
                   ? Container(
-                      color: _bg,
-                      child: const Icon(Icons.image_not_supported, color: Colors.grey, size: 36),
+                      color: palette.paper,
+                      child: Icon(Icons.image_not_supported, color: palette.subtle, size: 36),
                     )
                   : (imagePath.startsWith('/static') || imagePath.startsWith('http'))
                       ? Image.network(
@@ -749,15 +748,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           fit: BoxFit.cover,
                           errorBuilder: (context, error, stackTrace) =>
                               Container(
-                                color: _bg,
-                                child: const Icon(Icons.broken_image, color: Colors.grey, size: 36),
+                                color: palette.paper,
+                                child: Icon(Icons.broken_image, color: palette.subtle, size: 36),
                               ),
                         )
                       : (!kIsWeb && File(imagePath).existsSync())
                           ? Image.file(File(imagePath), fit: BoxFit.cover)
                           : Container(
-                              color: _bg,
-                              child: const Icon(Icons.image_not_supported, color: Colors.grey, size: 36),
+                              color: palette.paper,
+                              child: Icon(Icons.image_not_supported, color: palette.subtle, size: 36),
                             ),
             ),
             Positioned(
@@ -766,13 +765,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: riskColor.withOpacity(0.85),
+                  color: riskColor.withAlpha((255 * 0.85).round()),
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.white.withOpacity(0.3), width: 0.5),
+                  border: Border.all(color: Colors.white.withAlpha((255 * 0.3).round()), width: 0.5),
                 ),
                 child: Text(
                   risk,
-                  style: const TextStyle(color: Colors.white, fontSize: 8.5, fontWeight: FontWeight.bold),
+                  style: TextStyle(color: palette.onAccent, fontSize: 8.5, fontWeight: FontWeight.bold),
                 ),
               ),
             ),
@@ -781,10 +780,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 top: 6,
                 right: 6,
                 child: Container(
-                  decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                  decoration: BoxDecoration(color: palette.surface, shape: BoxShape.circle),
                   child: Checkbox(
                     value: isSelected,
-                    activeColor: _maroon,
+                    activeColor: palette.brand,
                     shape: const CircleBorder(),
                     onChanged: (val) {
                       setState(() {
@@ -803,7 +802,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               child: Container(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
-                    colors: [Colors.black.withOpacity(0.75), Colors.black.withOpacity(0.55)],
+                    colors: [Colors.black.withAlpha((255 * 0.75).round()), Colors.black.withAlpha((255 * 0.55).round())],
                     begin: Alignment.bottomCenter,
                     end: Alignment.topCenter,
                   ),
@@ -821,7 +820,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     const SizedBox(height: 2),
                     Text(
                       c['patient_name']?.toString() ?? 'Unnamed Patient',
-                      style: TextStyle(color: Colors.white.withOpacity(0.8), fontSize: 10.5),
+                      style: TextStyle(color: Colors.white.withAlpha((255 * 0.8).round()), fontSize: 12),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -834,9 +833,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           style: TextStyle(color: riskColor, fontSize: 9.5, fontWeight: FontWeight.bold),
                         ),
                         if (c['biopsy_recommendation']?.toString().toLowerCase().contains('biopsy') ?? false)
-                          const Text(
-                            '⚠️ BIOPSY',
-                            style: TextStyle(color: Color(0xFFC62828), fontSize: 8.5, fontWeight: FontWeight.bold),
+                          Text(
+                            'BIOPSY',
+                            style: TextStyle(color: palette.warningText, fontSize: 8.5, fontWeight: FontWeight.bold),
                           ),
                       ],
                     ),
@@ -847,7 +846,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 
   void _showQuickActions(Map<String, dynamic> c) {
@@ -860,8 +859,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     showModalBottomSheet(
       context: context,
+      sheetAnimationStyle: SentryMotion.sheet(context),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      backgroundColor: _bg,
+      backgroundColor: context.palette.paper,
       builder: (context) {
         return SafeArea(
           child: Padding(
@@ -874,17 +874,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   children: [
                     Container(
                       padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(color: _maroon.withOpacity(0.08), shape: BoxShape.circle),
-                      child: const Icon(Icons.person_rounded, color: _maroon, size: 24),
+                      decoration: BoxDecoration(color: context.palette.brand.withAlpha((255 * 0.08).round()), shape: BoxShape.circle),
+                      child: Icon(Icons.person_rounded, color: context.palette.brand, size: 24),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('$pid • $pName', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: _text)),
+                          Text('$pid • $pName', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: context.palette.ink)),
                           const SizedBox(height: 2),
-                          Text('Screened on $dateStr by Dr. ${c['doctor_name'] ?? "Unknown"}', style: const TextStyle(fontSize: 11.5, color: Colors.grey)),
+                          Text('Screened on $dateStr by Dr. ${c['doctor_name'] ?? "Unknown"}', style: TextStyle(fontSize: 12, color: context.palette.subtle)),
                         ],
                       ),
                     ),
@@ -892,8 +892,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
                 const Divider(height: 24),
                 ListTile(
-                  leading: const Icon(Icons.remove_red_eye_outlined, color: _text),
-                  title: const Text('View AI Diagnostic Results', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                  leading: Icon(Icons.remove_red_eye_outlined, color: context.palette.ink),
+                  title: const Text('View Assessment results', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
                   trailing: const Icon(Icons.chevron_right_rounded, size: 18),
                   onTap: () {
                     Navigator.pop(context); // Close bottom sheet
@@ -903,7 +903,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   },
                 ),
                 ListTile(
-                  leading: const Icon(Icons.picture_as_pdf_outlined, color: _text),
+                  leading: Icon(Icons.picture_as_pdf_outlined, color: context.palette.ink),
                   title: const Text('Export Single Case PDF Report', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
                   trailing: const Icon(Icons.chevron_right_rounded, size: 18),
                   onTap: () {
@@ -912,7 +912,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   },
                 ),
                 ListTile(
-                  leading: const Icon(Icons.edit_outlined, color: _text),
+                  leading: Icon(Icons.edit_outlined, color: context.palette.ink),
                   title: const Text('Edit Patient Details', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
                   trailing: const Icon(Icons.chevron_right_rounded, size: 18),
                   onTap: () {
@@ -933,15 +933,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final pIdController = TextEditingController(text: c['patient_id']?.toString());
     final pNameController = TextEditingController(text: c['patient_name']?.toString());
 
-    showDialog(
+    showClinicalDialog(
       context: context,
       builder: (context) {
         return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          backgroundColor: _bg,
-          title: const Row(
+          backgroundColor: context.palette.paper,
+          title: Row(
             children: [
-              Icon(Icons.edit_outlined, color: _maroon),
+              Icon(Icons.edit_outlined, color: context.palette.brand),
               SizedBox(width: 10),
               Text('Edit Patient Details', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             ],
@@ -952,20 +952,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
               TextField(
                 controller: pIdController,
                 style: const TextStyle(fontSize: 13),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Patient ID',
-                  labelStyle: TextStyle(color: _maroon),
-                  focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: _maroon)),
+                  labelStyle: TextStyle(color: context.palette.brand),
+                  focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: context.palette.brand)),
                 ),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: pNameController,
                 style: const TextStyle(fontSize: 13),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Patient Name',
-                  labelStyle: TextStyle(color: _maroon),
-                  focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: _maroon)),
+                  labelStyle: TextStyle(color: context.palette.brand),
+                  focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: context.palette.brand)),
                 ),
               ),
             ],
@@ -973,7 +973,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel', style: TextStyle(color: Colors.grey, fontWeight: FontWeight.bold)),
+              child: Text('Cancel', style: TextStyle(color: context.palette.subtle, fontWeight: FontWeight.bold)),
             ),
             ElevatedButton(
               onPressed: () async {
@@ -993,8 +993,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     await _loadCases();
                     if (mounted) {
                       ScaffoldMessenger.of(this.context).showSnackBar(const SnackBar(
-                        content: Text('Patient details updated successfully.'),
-                        backgroundColor: Colors.green,
+                        content: Text('Patient details saved.'),
+                        backgroundColor: Sentry.low,
                       ));
                     }
                   } else {
@@ -1009,7 +1009,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 }
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor: _maroon,
+                backgroundColor: context.palette.action,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
@@ -1032,7 +1032,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     
     try {
       final StringBuffer csv = StringBuffer();
-      csv.writeln("Case ID,Patient ID,Patient Name,Doctor Name,Date,Risk Category,Risk Score %,Recommendation,Confidence,Status");
+      csv.writeln("Case ID,Patient ID,Patient Name,Doctor Name,Date,Risk Category,Risk Score %,Recommendation,Clinical agreement,Status");
       for (var c in cases) {
         final ms = (c['created_at'] as num?)?.toInt() ?? 0;
         final dt = DateTime.fromMillisecondsSinceEpoch(ms);
@@ -1062,7 +1062,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('CSV file shared successfully.'),
-        backgroundColor: Colors.green,
+        backgroundColor: Sentry.low,
       ));
       
       setState(() {
@@ -1166,6 +1166,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         _selectedCaseIds.clear();
       });
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text('Failed to generate PDF Audit: $e'),
         backgroundColor: Colors.red,
@@ -1270,7 +1271,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       child: pw.Column(
                         children: [
                           pw.Text(confidence, style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: const PdfColor.fromInt(0xFF7B1E3A))),
-                          pw.Text("AI Confidence", style: const pw.TextStyle(fontSize: 7)),
+                          pw.Text("Clinical agreement", style: const pw.TextStyle(fontSize: 7)),
                         ],
                       ),
                     ),
@@ -1289,7 +1290,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 pw.Row(
                   mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                   children: [
-                    pw.Text("VERIFIED BY SDC CLINICAL GATEWAY", style: pw.TextStyle(fontSize: 7.5, color: const PdfColor.fromInt(0xFFC9A84C), fontWeight: pw.FontWeight.bold)),
+                    pw.Text("Saveetha Oral Sentry", style: pw.TextStyle(fontSize: 7.5, color: const PdfColor.fromInt(0xFFC9A84C), fontWeight: pw.FontWeight.bold)),
                     pw.Column(
                       children: [
                         pw.Container(width: 80, height: 0.5, color: PdfColors.black),
@@ -1310,6 +1311,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         name: 'SDC_Case_Report_${pid}_$caseId.pdf',
       );
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text('Failed to generate PDF Report: $e'),
         backgroundColor: Colors.red,
@@ -1318,24 +1320,25 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Widget _buildEmptyState({bool isSearch = false}) {
+    final palette = context.palette;
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Container(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: _maroon.withOpacity(0.08), shape: BoxShape.circle),
-            child: Icon(isSearch ? Icons.search_off_rounded : Icons.folder_open_rounded, size: 48, color: _maroon),
+            decoration: BoxDecoration(color: palette.brand.withAlpha((255 * 0.08).round()), shape: BoxShape.circle),
+            child: Icon(isSearch ? Icons.search_off_rounded : Icons.folder_open_rounded, size: 48, color: palette.brand),
           ),
           const SizedBox(height: 20),
           Text(
             isSearch ? 'No matching patients found' : 'No history recorded yet',
-            style: const TextStyle(color: _text, fontWeight: FontWeight.bold, fontSize: 15),
+            style: TextStyle(color: palette.ink, fontWeight: FontWeight.bold, fontSize: 15),
           ),
           const SizedBox(height: 6),
           Text(
-            isSearch ? 'Try clearing your search filters or range.' : 'Run screenings to catalog case logs.',
-            style: const TextStyle(color: Colors.grey, fontSize: 12),
+            isSearch ? 'Clear a filter or change the date range.' : 'Start a case to record the first assessment.',
+            style: TextStyle(color: palette.subtle, fontSize: 12),
           ),
           if (isSearch) ...[
             const SizedBox(height: 20),
@@ -1352,7 +1355,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 });
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor: _maroon,
+                backgroundColor: palette.action,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),

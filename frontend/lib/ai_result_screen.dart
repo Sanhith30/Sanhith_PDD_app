@@ -1,3 +1,5 @@
+import 'assessment_panels.dart';
+import 'design.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -5,35 +7,32 @@ import 'package:flutter/material.dart';
 import 'db/local_db.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  AI RESULT SCREEN  —  "Surgical Luxury"
+//  AI RESULT SCREEN  ·  "Surgical Luxury"
 //  Reads from PostgreSQL backend API
 // ─────────────────────────────────────────────────────────────────────────────
 
 class AiResultScreen extends StatelessWidget {
   const AiResultScreen({super.key});
 
-  static const Color _bg      = Color(0xFFFAF7F4);
-  static const Color _surface = Color(0xFFFFFFFF);
-  static const Color _maroon  = Color(0xFF7B1E3A);
-  static const Color _maroonD = Color(0xFF5C1028);
-  static const Color _gold    = Color(0xFFC9A84C);
-  static const Color _muted   = Color(0xFF9E8A8F);
-  static const Color _border  = Color(0xFFE8DDD8);
-  static const Color _text    = Color(0xFF1E0A10);
-
   @override
   Widget build(BuildContext context) {
+    final palette = context.palette;
     final int caseId =
         ModalRoute.of(context)!.settings.arguments as int;
 
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: palette.paper,
       body: FutureBuilder<Map<String, dynamic>?>(
         future: LocalDb.instance.getCase(caseId),
         builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.done && !snapshot.hasData) {
+            return Center(child: TextButton(
+              onPressed: () => Navigator.maybePop(context),
+              child: const Text('Assessment unavailable. Go back'),
+            ));
+          }
           if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator(
-                color: _maroon, strokeWidth: 2));
+            return Center(child: EqualizerBars(color: palette.brand, semanticsLabel: 'Loading assessment'));
           }
 
           final data = snapshot.data!;
@@ -64,23 +63,23 @@ class AiResultScreen extends StatelessWidget {
           String riskLabel;
 
           if (category.toLowerCase().contains('high')) {
-            riskColor = const Color(0xFFC62828);
-            riskBg    = const Color(0xFFFFEBEE);
+            riskColor = palette.high;
+            riskBg    = palette.highSurface;
             riskIcon  = Icons.warning_rounded;
             riskLabel = 'HIGH RISK';
           } else if (category.toLowerCase().contains('inter') || category.toLowerCase().contains('med')) {
-            riskColor = const Color(0xFFE65100);
-            riskBg    = const Color(0xFFFFF8E1);
+            riskColor = palette.intermediate;
+            riskBg    = palette.intermediateSurface;
             riskIcon  = Icons.info_rounded;
             riskLabel = 'INTERMEDIATE';
           } else if (category.toLowerCase().contains('low')) {
-            riskColor = const Color(0xFF2E7D32);
-            riskBg    = const Color(0xFFE8F5E9);
+            riskColor = palette.low;
+            riskBg    = palette.lowSurface;
             riskIcon  = Icons.check_circle_rounded;
             riskLabel = 'LOW RISK';
           } else {
-            riskColor = _muted;
-            riskBg    = const Color(0xFFF7F3F0);
+            riskColor = palette.secondary;
+            riskBg    = palette.field;
             riskIcon  = Icons.hourglass_empty_rounded;
             riskLabel = category.toUpperCase();
           }
@@ -89,7 +88,7 @@ class AiResultScreen extends StatelessWidget {
             _buildHeader(context, riskColor),
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+                padding: const EdgeInsets.all(16),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                   _buildRiskBanner(
@@ -100,14 +99,14 @@ class AiResultScreen extends StatelessWidget {
                   const SizedBox(height: 20),
                   _buildScoreGauges(clinicalScore, visualScore, riskScore, riskColor),
                   const SizedBox(height: 20),
-                  _buildPatientStrip(patientId, patientName),
+                  _buildPatientStrip(context, patientId, patientName),
                   const SizedBox(height: 20),
-                  _buildImageCard(imagePath),
+                  _buildImageCard(context, imagePath),
                   const SizedBox(height: 20),
-                  _buildFactorsCard(explanations, riskColor),
+                  _buildFactorsCard(context, explanations, riskColor),
                   const SizedBox(height: 20),
                   if (suggestions.isNotEmpty)
-                    _buildSuggestionsCard(suggestions, riskColor),
+                    _buildSuggestionsCard(context, suggestions, riskColor),
                 ]),
               ),
             ),
@@ -119,13 +118,7 @@ class AiResultScreen extends StatelessWidget {
   }
 
   Widget _buildHeader(BuildContext context, Color riskColor) {
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(colors: [_maroonD, _maroon],
-            begin: Alignment.topLeft, end: Alignment.bottomRight),
-        borderRadius: BorderRadius.only(
-          bottomLeft:  Radius.circular(28), bottomRight: Radius.circular(28)),
-      ),
+    return ClinicalHeader(
       child: SafeArea(
         bottom: false,
         child: Padding(
@@ -139,20 +132,20 @@ class AiResultScreen extends StatelessWidget {
             const SizedBox(width: 4),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-              const Text('AI Triage Results', style: TextStyle(
+              const Text('Assessment results', style: TextStyle(
                   color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
               Text('Clinical Decision Support', style: TextStyle(
-                  color: Colors.white.withOpacity(0.60), fontSize: 11.5)),
+                  color: Colors.white.withAlpha(222), fontSize: 12)),
             ])),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.12),
+                color: Colors.white.withAlpha((255 * 0.12).round()),
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: _gold.withOpacity(0.4), width: 1),
+                border: Border.all(color: context.palette.gold.withAlpha((255 * 0.4).round()), width: 1),
               ),
               child: Text('Completed', style: TextStyle(
-                  color: _gold.withOpacity(0.90), fontSize: 10,
+                  color: Sentry.champagne, fontSize: 12,
                   fontWeight: FontWeight.w700)),
             ),
           ]),
@@ -165,130 +158,61 @@ class AiResultScreen extends StatelessWidget {
     required String riskLabel, required String recommendation,
     required String confidence, required Color riskColor,
     required Color riskBg, required IconData riskIcon,
-  }) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: riskBg, borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: riskColor.withOpacity(0.3), width: 1.5),
-        boxShadow: [BoxShadow(color: riskColor.withOpacity(0.10),
-            blurRadius: 20, offset: const Offset(0, 6))],
-      ),
-      child: Column(children: [
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Icon(riskIcon, color: riskColor, size: 22),
-          const SizedBox(width: 8),
-          Text(riskLabel, style: TextStyle(color: riskColor, fontSize: 22,
-              fontWeight: FontWeight.w800, letterSpacing: 1.5)),
-        ]),
-        const SizedBox(height: 10),
-        Container(height: 1, color: riskColor.withOpacity(0.15)),
-        const SizedBox(height: 10),
-        Text('Biopsy: $recommendation', textAlign: TextAlign.center,
-            style: TextStyle(color: riskColor.withOpacity(0.85),
-                fontSize: 13, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 4),
-        Text('AI Confidence: $confidence',
-            style: TextStyle(color: riskColor.withOpacity(0.60), fontSize: 11.5)),
-      ]),
-    );
-  }
+  }) => AssessmentBanner(
+    label: riskLabel, agreement: confidence, tint: riskColor,
+    recommendation: recommendation.trim().isEmpty
+        ? 'No biopsy recommendation recorded.' : 'Biopsy: $recommendation',
+    background: riskBg, icon: riskIcon,
+  );
 
-  Widget _buildScoreGauges(double clinical, double visual, double combined, Color riskColor) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: _surface, borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _border),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04),
-            blurRadius: 12, offset: const Offset(0, 3))],
-      ),
-      child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-        _buildGauge(label: 'Clinical', percent: clinical,
-            color: _gold, isLarge: false),
-        Container(width: 1, height: 70, color: _border),
-        _buildGauge(label: 'Image AI', percent: visual,
-            color: Colors.blueAccent, isLarge: false),
-        Container(width: 1, height: 70, color: _border),
-        _buildGauge(label: 'Combined', percent: combined,
-            color: riskColor, isLarge: true),
-      ]),
-    );
-  }
+  Widget _buildScoreGauges(double clinical, double visual, double combined, Color riskColor) =>
+      AssessmentScores(clinical: clinical, visual: visual, combined: combined,
+        color: riskColor, clinicalLabel: 'Clinical', visualLabel: 'Image AI', combinedLabel: 'Combined');
 
-  Widget _buildGauge({
-    required String label, required double percent,
-    required Color color, required bool isLarge,
-    bool isNA = false,
-  }) {
-    final double size = isLarge ? 90 : 72;
-    return Column(children: [
-      Stack(alignment: Alignment.center, children: [
-        SizedBox(width: size, height: size,
-            child: CircularProgressIndicator(
-              value: isNA ? 0 : (percent / 100).clamp(0.0, 1.0),
-              color: color,
-              backgroundColor: color.withOpacity(0.10),
-              strokeWidth: isLarge ? 8 : 6,
-            )),
-        Text(isNA ? 'N/A' : '${percent.toStringAsFixed(1)}%',
-            style: TextStyle(color: isNA ? _muted : _text,
-                fontSize: isLarge ? 15 : 12, fontWeight: FontWeight.w700)),
-      ]),
-      const SizedBox(height: 8),
-      Text(label, style: const TextStyle(color: _muted, fontSize: 11.5,
-          fontWeight: FontWeight.w500)),
-      if (isNA)
-        Text('Coming soon',
-            style: TextStyle(color: _muted.withOpacity(0.5),
-                fontSize: 9, letterSpacing: 0.3)),
-    ]);
-  }
-
-  Widget _buildPatientStrip(String patientId, String patientName) {
+  Widget _buildPatientStrip(BuildContext context, String patientId, String patientName) {
+    final palette = context.palette;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(color: _surface, borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: _border)),
+      decoration: palette.panel,
       child: Row(children: [
         Container(width: 36, height: 36,
-            decoration: BoxDecoration(color: _maroon.withOpacity(0.08),
+            decoration: BoxDecoration(color: palette.brand.withAlpha((255 * 0.08).round()),
                 borderRadius: BorderRadius.circular(10)),
             child: Icon(Icons.person_rounded,
-                color: _maroon.withOpacity(0.7), size: 18)),
+                color: palette.brand.withAlpha((255 * 0.7).round()), size: 18)),
         const SizedBox(width: 12),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-          Text(patientId, style: const TextStyle(color: _text, fontSize: 13.5,
+          Text(patientId, style: TextStyle(color: palette.ink, fontSize: 13.5,
               fontWeight: FontWeight.w700)),
           if (patientName.isNotEmpty)
-            Text(patientName, style: const TextStyle(color: _muted, fontSize: 11.5)),
+            Text(patientName, style: TextStyle(color: palette.secondary, fontSize: 12)),
         ])),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(color: _gold.withOpacity(0.10),
+          decoration: BoxDecoration(color: palette.gold.withAlpha((255 * 0.10).round()),
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: _gold.withOpacity(0.30), width: 1)),
+              border: Border.all(color: palette.gold.withAlpha((255 * 0.30).round()), width: 1)),
           child: Text('Assessed', style: TextStyle(
-              color: _gold.withOpacity(0.85), fontSize: 10,
+              color: palette.gold.withAlpha((255 * 0.85).round()), fontSize: 12,
               fontWeight: FontWeight.w700)),
         ),
       ]),
     );
   }
 
-  Widget _buildImageCard(String imagePath) {
+  Widget _buildImageCard(BuildContext context, String imagePath) {
+    final palette = context.palette;
     Widget imageWidget;
     
     if (imagePath.isEmpty) {
       imageWidget = Center(child: Column(
         mainAxisAlignment: MainAxisAlignment.center, children: [
           Icon(Icons.image_not_supported_outlined,
-               size: 40, color: _muted.withOpacity(0.4)),
+               size: 40, color: palette.secondary),
           const SizedBox(height: 8),
           Text('No image captured',
-               style: TextStyle(color: _muted.withOpacity(0.6),
+               style: TextStyle(color: palette.secondary,
                    fontSize: 12)),
         ]));
     } else if (imagePath.startsWith('/static') || imagePath.startsWith('http')) {
@@ -298,51 +222,48 @@ class AiResultScreen extends StatelessWidget {
       imageWidget = Image.network(
         fullUrl,
         headers: const {'Bypass-Tunnel-Reminder': 'true'},
-        fit: BoxFit.cover,
+        fit: BoxFit.contain,
         errorBuilder: (context, error, stackTrace) => Center(
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.broken_image_outlined, size: 40, color: _muted.withOpacity(0.4)),
+              Icon(Icons.broken_image_outlined, size: 40, color: palette.secondary),
               const SizedBox(height: 8),
-              Text('Failed to load image', style: TextStyle(color: _muted.withOpacity(0.6), fontSize: 12)),
+              Text('Failed to load image', style: TextStyle(color: palette.secondary, fontSize: 12)),
             ],
           ),
         ),
         loadingBuilder: (context, child, loadingProgress) {
           if (loadingProgress == null) return child;
-          return const Center(
-            child: CircularProgressIndicator(
-              color: _maroon,
-              strokeWidth: 2,
-            ),
+          return Center(
+            child: EqualizerBars(color: palette.brand, semanticsLabel: 'Loading photo'),
           );
         },
       );
     } else if (!kIsWeb && File(imagePath).existsSync()) {
-      imageWidget = Image.file(File(imagePath), fit: BoxFit.cover);
+      imageWidget = Image.file(File(imagePath), fit: BoxFit.contain);
     } else {
       imageWidget = Center(child: Column(
         mainAxisAlignment: MainAxisAlignment.center, children: [
           Icon(Icons.image_not_supported_outlined,
-               size: 40, color: _muted.withOpacity(0.4)),
+               size: 40, color: palette.secondary),
           const SizedBox(height: 8),
           Text('Image file not found',
-               style: TextStyle(color: _muted.withOpacity(0.6),
+               style: TextStyle(color: palette.secondary,
                    fontSize: 12)),
         ]));
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('Lesion Image', style: TextStyle(color: _text, fontSize: 14,
+      Text('Lesion Image', style: TextStyle(color: palette.ink, fontSize: 14,
           fontWeight: FontWeight.w600)),
       const SizedBox(height: 10),
       Container(
         height: 220, width: double.infinity,
         decoration: BoxDecoration(
-          color: const Color(0xFFF3EDE8),
+          color: palette.tone(const Color(0xFFF3EDE8), palette.field),
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: _border),
+          border: Border.all(color: palette.line),
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(18),
@@ -352,17 +273,14 @@ class AiResultScreen extends StatelessWidget {
     ]);
   }
 
-  Widget _buildFactorsCard(List<dynamic> explanations, Color riskColor) {
+  Widget _buildFactorsCard(BuildContext context, List<dynamic> explanations, Color riskColor) {
+    final palette = context.palette;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('Key Contributing Factors', style: TextStyle(color: _text,
+      Text('Key Contributing Factors', style: TextStyle(color: palette.ink,
           fontSize: 14, fontWeight: FontWeight.w600)),
       const SizedBox(height: 10),
       Container(
-        decoration: BoxDecoration(color: _surface,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: _border),
-            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03),
-                blurRadius: 10, offset: const Offset(0, 3))]),
+        decoration: palette.panel,
         child: Column(
           children: explanations.asMap().entries.map((e) {
             final isLast = e.key == explanations.length - 1;
@@ -373,17 +291,17 @@ class AiResultScreen extends StatelessWidget {
                 child: Row(children: [
                   Container(width: 28, height: 28,
                       decoration: BoxDecoration(
-                          color: riskColor.withOpacity(0.10),
+                          color: riskColor.withAlpha((255 * 0.10).round()),
                           borderRadius: BorderRadius.circular(8)),
                       child: Icon(Icons.warning_amber_rounded,
                           color: riskColor, size: 15)),
                   const SizedBox(width: 12),
                   Expanded(child: Text(e.value.toString(),
-                      style: const TextStyle(color: _text, fontSize: 13,
+                      style: TextStyle(color: palette.ink, fontSize: 13,
                           fontWeight: FontWeight.w500))),
                 ]),
               ),
-              if (!isLast) Divider(height: 0, color: _border),
+              if (!isLast) Divider(height: 0, color: palette.line),
             ]);
           }).toList(),
         ),
@@ -391,27 +309,25 @@ class AiResultScreen extends StatelessWidget {
     ]);
   }
 
-  Widget _buildSuggestionsCard(List<dynamic> suggestions, Color riskColor) {
+  Widget _buildSuggestionsCard(BuildContext context, List<dynamic> suggestions, Color riskColor) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('Differential Diagnoses', style: TextStyle(color: _text,
+      Text('Differential Diagnoses', style: TextStyle(color: context.palette.ink,
           fontSize: 14, fontWeight: FontWeight.w600)),
       const SizedBox(height: 10),
       Container(
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: _surface,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: _border)),
+        decoration: context.palette.panel,
         child: Wrap(
           spacing: 8, runSpacing: 8,
           children: suggestions.map((s) => Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
             decoration: BoxDecoration(
-              color: riskColor.withOpacity(0.07),
+              color: riskColor.withAlpha((255 * 0.07).round()),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: riskColor.withOpacity(0.18), width: 1),
+              border: Border.all(color: riskColor.withAlpha((255 * 0.18).round()), width: 1),
             ),
             child: Text(s.toString(), style: TextStyle(
-                color: riskColor.withOpacity(0.85), fontSize: 12,
+                color: riskColor.withAlpha((255 * 0.85).round()), fontSize: 12,
                 fontWeight: FontWeight.w600)),
           )).toList(),
         ),
@@ -420,10 +336,11 @@ class AiResultScreen extends StatelessWidget {
   }
 
   Widget _buildReturnButton(BuildContext context) {
+    final palette = context.palette;
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 30),
-      decoration: BoxDecoration(color: _surface,
-          border: Border(top: BorderSide(color: _border, width: 1))),
+      decoration: BoxDecoration(color: palette.surface,
+          border: Border(top: BorderSide(color: palette.line, width: 1))),
       child: SizedBox(
         width: double.infinity, height: 52,
         child: Material(
@@ -433,10 +350,10 @@ class AiResultScreen extends StatelessWidget {
             borderRadius: BorderRadius.circular(14),
             child: Ink(
               decoration: BoxDecoration(
-                gradient: const LinearGradient(colors: [_maroon, _maroonD],
+                gradient: LinearGradient(colors: [palette.action, palette.actionDeep],
                     begin: Alignment.topLeft, end: Alignment.bottomRight),
                 borderRadius: BorderRadius.circular(14),
-                boxShadow: [BoxShadow(color: _maroon.withOpacity(0.35),
+                boxShadow: [BoxShadow(color: palette.brand.withAlpha((255 * 0.35).round()),
                     blurRadius: 16, offset: const Offset(0, 6))],
               ),
               child: const Center(child: Row(

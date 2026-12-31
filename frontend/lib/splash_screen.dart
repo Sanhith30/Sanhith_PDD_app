@@ -1,186 +1,175 @@
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'dart:math' as math;
-import 'db/session.dart';
-
-// ─────────────────────────────────────────────────────────────────────────────
-//  Oral Ulcer AI — Splash Screen
-//  Design: "Surgical Luxury" — dark maroon · warm gold · ivory
-//  Logo: SDC monogram painted locally — 100% offline, no network required
-// ─────────────────────────────────────────────────────────────────────────────
+import 'db/local_db.dart';
+import 'design.dart';
 
 class SplashScreen extends StatefulWidget {
-  final bool showOnboarding;
   const SplashScreen({super.key, this.showOnboarding = false});
-
+  final bool showOnboarding;
   @override
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
 class _SplashScreenState extends State<SplashScreen>
-    with TickerProviderStateMixin {
-
-  // Arc that sweeps around the logo
-  late AnimationController _arcController;
-  late Animation<double>   _arcSweep;
-  late Animation<double>   _arcFade;
-
-  // Logo fade + scale
-  late AnimationController _logoController;
-  late Animation<double>   _logoFade;
-  late Animation<double>   _logoScale;
-
-  // Staggered text reveal
-  late AnimationController _textController;
-  late Animation<double>   _titleFade;
-  late Animation<Offset>   _titleSlide;
-  late Animation<double>   _subtitleFade;
-  late Animation<double>   _tagFade;
-
-  // Arc breathing after it completes
-  late AnimationController _breatheController;
-  late Animation<double>   _breatheOpacity;
-
-  // Thin gold progress line at bottom
-  late AnimationController _lineController;
-  late Animation<double>   _lineProgress;
+    with SingleTickerProviderStateMixin {
+  static const _duration = Duration(milliseconds: 2500);
+  late final _progress = AnimationController(
+    vsync: this,
+    duration: _duration,
+    animationBehavior: AnimationBehavior.preserve,
+  );
 
   @override
   void initState() {
     super.initState();
-
-    // Play native platform click chime for tactile feedback
-    SystemSound.play(SystemSoundType.click);
-
-    // 1 ── Arc sweeps 0→100% in 1800 ms
-    _arcController = AnimationController(
-        duration: const Duration(milliseconds: 1800), vsync: this);
-    _arcSweep = Tween<double>(begin: 0.0, end: 1.0).animate(
-        CurvedAnimation(parent: _arcController, curve: Curves.easeInOutCubic));
-    _arcFade = Tween<double>(begin: 0.0, end: 1.0).animate(
-        CurvedAnimation(parent: _arcController,
-            curve: const Interval(0.0, 0.18, curve: Curves.easeIn)));
-
-    // 2 ── Logo appears at 900 ms
-    _logoController = AnimationController(
-        duration: const Duration(milliseconds: 900), vsync: this);
-    _logoFade = Tween<double>(begin: 0.0, end: 1.0).animate(
-        CurvedAnimation(parent: _logoController, curve: Curves.easeOut));
-    _logoScale = Tween<double>(begin: 0.88, end: 1.0).animate(
-        CurvedAnimation(parent: _logoController, curve: Curves.easeOutCubic));
-
-    // 3 ── Text stagger starts at 1500 ms
-    _textController = AnimationController(
-        duration: const Duration(milliseconds: 1400), vsync: this);
-    _titleFade = Tween<double>(begin: 0.0, end: 1.0).animate(
-        CurvedAnimation(parent: _textController,
-            curve: const Interval(0.00, 0.55, curve: Curves.easeOut)));
-    _titleSlide = Tween<Offset>(
-        begin: const Offset(0, 0.04), end: Offset.zero).animate(
-        CurvedAnimation(parent: _textController,
-            curve: const Interval(0.00, 0.55, curve: Curves.easeOutCubic)));
-    _subtitleFade = Tween<double>(begin: 0.0, end: 1.0).animate(
-        CurvedAnimation(parent: _textController,
-            curve: const Interval(0.35, 0.80, curve: Curves.easeOut)));
-    _tagFade = Tween<double>(begin: 0.0, end: 1.0).animate(
-        CurvedAnimation(parent: _textController,
-            curve: const Interval(0.65, 1.00, curve: Curves.easeOut)));
-
-    // 4 ── Arc gently breathes after 1900 ms
-    _breatheController = AnimationController(
-        duration: const Duration(milliseconds: 2800), vsync: this);
-    _breatheOpacity = Tween<double>(begin: 0.60, end: 1.0).animate(
-        CurvedAnimation(parent: _breatheController,
-            curve: Curves.easeInOutSine));
-
-    // 5 ── Progress line fills over 3000 ms (will be dynamically speeded up on autologin)
-    _lineController = AnimationController(
-        duration: const Duration(milliseconds: 3000), vsync: this);
-    _lineProgress = Tween<double>(begin: 0.0, end: 1.0).animate(
-        CurvedAnimation(parent: _lineController, curve: Curves.easeInOut));
-
-    // ── Orchestration ──────────────────────────────────────────────────────
-    _arcController.forward();
-
-    Future.delayed(const Duration(milliseconds: 900),
-        () { if (mounted) _logoController.forward(); });
-
-    Future.delayed(const Duration(milliseconds: 1500),
-        () { if (mounted) _textController.forward(); });
-
-    // Try to auto-restore active clinician session
-    Session.instance.restoreSession().then((hasSession) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      if (hasSession) {
-        // Fast-track session: progress line fills faster and routes in 1.5s
-        _lineController.duration = const Duration(milliseconds: 1500);
-        _lineController.forward();
-
-        Future.delayed(const Duration(milliseconds: 1500), () {
-          if (mounted) {
-            Navigator.pushReplacementNamed(context, '/dashboard');
-          }
-        });
-      } else {
-        // Standard flow: fills in 3.0s and routes in 3.8s
-        _lineController.forward();
-
-        Future.delayed(const Duration(milliseconds: 1900),
-            () { if (mounted) _breatheController.repeat(reverse: true); });
-
-        Future.delayed(const Duration(milliseconds: 3800), () {
-          if (mounted) {
-            Navigator.pushReplacementNamed(
-              context,
-              widget.showOnboarding ? '/onboarding' : '/login',
-            );
-          }
-        });
+      final session = LocalDb.instance.restoreSession();
+      if (!kIsWeb) {
+        SystemSound.play(SystemSoundType.click);
+        await _progress.forward();
       }
+      final signedIn = await session;
+      if (!mounted) return;
+      Navigator.pushReplacementNamed(
+        context,
+        signedIn
+            ? '/dashboard'
+            : widget.showOnboarding
+            ? '/onboarding'
+            : '/login',
+      );
     });
   }
 
   @override
   void dispose() {
-    _arcController.dispose();
-    _logoController.dispose();
-    _textController.dispose();
-    _breatheController.dispose();
-    _lineController.dispose();
+    if (!kIsWeb) _progress.dispose();
     super.dispose();
   }
 
+  @override
+  Widget build(BuildContext context) {
+    if (!kIsWeb) {
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light.copyWith(
+          statusBarColor: Colors.transparent,
+          systemNavigationBarColor: _MobileSplash._bg,
+        ),
+        child: _MobileSplash(
+          timeline: MediaQuery.disableAnimationsOf(context)
+              ? const AlwaysStoppedAnimation<double>(1)
+              : _progress,
+        ),
+      );
+    }
+    return Scaffold(
+      backgroundColor: context.palette.tone(
+        Sentry.wine,
+        const Color(0xFF231822),
+      ),
+      body: const SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                EnamelStudy(size: 132),
+                SizedBox(height: 16),
+                Text(
+                  'Saveetha Oral Sentry',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 26,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                SizedBox(height: 10),
+                Text(
+                  'Saveetha Dental College & Hospital',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white),
+                ),
+                SizedBox(height: 24),
+                SizedBox(
+                  width: 44,
+                  child: EqualizerBars(
+                    color: Sentry.champagne,
+                    semanticsLabel: 'Checking sign-in',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MobileSplash extends StatelessWidget {
+  const _MobileSplash({required this.timeline});
+
+  final Animation<double> timeline;
+
+  // Preserve the original stagger within the mobile splash duration.
+  Animation<double> _phase(double start, double end, Curve curve) =>
+      timeline.drive(CurveTween(curve: Interval(start, end, curve: curve)));
+
+  Animation<double> get _arcSweep => _phase(0, .474, Curves.easeInOutCubic);
+  Animation<double> get _arcFade => _phase(0, .085, Curves.easeIn);
+  Animation<double> get _logoFade => _phase(.237, .474, Curves.easeOut);
+  Animation<double> get _logoScale => _phase(
+    .237,
+    .474,
+    Curves.easeOutCubic,
+  ).drive(Tween(begin: .88, end: 1.0));
+  Animation<double> get _titleFade => _phase(.395, .598, Curves.easeOut);
+  Animation<Offset> get _titleSlide => _phase(
+    .395,
+    .598,
+    Curves.easeOutCubic,
+  ).drive(Tween(begin: const Offset(0, .04), end: Offset.zero));
+  Animation<double> get _subtitleFade => _phase(.524, .69, Curves.easeOut);
+  Animation<double> get _tagFade => _phase(.634, .763, Curves.easeOut);
+  Animation<double> get _breatheOpacity =>
+      _phase(.50, 1, Curves.easeInOutSine).drive(Tween(begin: .60, end: 1.0));
+
   // ── Palette ───────────────────────────────────────────────────────────────
-  static const Color _bg      = Color(0xFF120508); // near-black maroon
+  static const Color _bg = Color(0xFF120508); // near-black maroon
   static const Color _surface = Color(0xFF1E0A10); // lifted card surface
-  static const Color _maroon  = Color(0xFF7B1E3A); // brand maroon
-  static const Color _gold    = Color(0xFFC9A84C); // warm gold
-  static const Color _ivory   = Color(0xFFF5EDE0); // warm white
-  static const Color _muted   = Color(0xFF8A6570); // muted text
+  static const Color _maroon = Color(0xFF7B1E3A); // brand maroon
+  static const Color _gold = Color(0xFFC9A84C); // warm gold
+  static const Color _ivory = Color(0xFFF5EDE0); // warm white
+  static const Color _muted = Color(0xFFD5BBBC); // muted text
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: _bg,
-      body: AnimatedBuilder(
-        animation: Listenable.merge([
-          _arcController,
-          _logoController,
-          _textController,
-          _breatheController,
-          _lineController,
-        ]),
-        builder: (context, _) {
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              _buildBackground(),
-              _buildMainContent(),
-              _buildProgressLine(),
-              _buildVersionMark(),
-            ],
-          );
-        },
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          _buildBackground(),
+          LayoutBuilder(
+            builder: (context, bounds) {
+              return FittedBox(
+                fit: BoxFit.scaleDown,
+                child: SizedBox(
+                  width: math.max(360.0, bounds.maxWidth),
+                  height: math.max(600.0, bounds.maxHeight),
+                  child: _buildMainContent(),
+                ),
+              );
+            },
+          ),
+          _buildProgressLine(),
+          _buildVersionMark(),
+        ],
       ),
     );
   }
@@ -218,14 +207,17 @@ class _SplashScreenState extends State<SplashScreen>
             opacity: _titleFade,
             child: SlideTransition(
               position: _titleSlide,
-              child: const Text(
-                "Oral Ulcer AI",
-                style: TextStyle(
-                  color: _ivory,
-                  fontSize: 36,
-                  fontWeight: FontWeight.w300,
-                  letterSpacing: 5.0,
-                  height: 1.0,
+              child: const FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  "Oral Ulcer AI",
+                  style: TextStyle(
+                    color: _ivory,
+                    fontSize: 36,
+                    fontWeight: FontWeight.w300,
+                    letterSpacing: 5.0,
+                    height: 1.0,
+                  ),
                 ),
               ),
             ),
@@ -237,7 +229,7 @@ class _SplashScreenState extends State<SplashScreen>
             child: Container(
               width: 32,
               height: 1,
-              color: _gold.withOpacity(0.7),
+              color: _gold.withAlpha((255 * 0.7).round()),
               margin: const EdgeInsets.symmetric(vertical: 16),
             ),
           ),
@@ -249,7 +241,7 @@ class _SplashScreenState extends State<SplashScreen>
               "Saveetha Dental College & Hospital",
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: _muted,
+                color: Color(0xFFD7C1C5),
                 fontSize: 13,
                 fontWeight: FontWeight.w400,
                 letterSpacing: 1.8,
@@ -260,30 +252,43 @@ class _SplashScreenState extends State<SplashScreen>
 
           const Spacer(flex: 3),
 
+          const EqualizerBars(
+            color: Sentry.champagne,
+            semanticsLabel: 'Opening Oral Sentry',
+            width: 38,
+          ),
+          const SizedBox(height: 18),
           // Bottom tag line
           FadeTransition(
             opacity: _tagFade,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                    width: 18, height: 0.6,
-                    color: _gold.withOpacity(0.5)),
-                const SizedBox(width: 10),
-                Text(
-                  "CLINICAL DECISION SUPPORT",
-                  style: TextStyle(
-                    color: _gold.withOpacity(0.75),
-                    fontSize: 9,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 3.4,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 18,
+                    height: 0.6,
+                    color: _gold.withAlpha((255 * 0.5).round()),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Container(
-                    width: 18, height: 0.6,
-                    color: _gold.withOpacity(0.5)),
-              ],
+                  const SizedBox(width: 10),
+                  Text(
+                    "CLINICAL DECISION SUPPORT",
+                    style: TextStyle(
+                      color: _gold.withAlpha((255 * 0.75).round()),
+                      fontSize: 9,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 3.4,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Container(
+                    width: 18,
+                    height: 0.6,
+                    color: _gold.withAlpha((255 * 0.5).round()),
+                  ),
+                ],
+              ),
             ),
           ),
 
@@ -303,15 +308,17 @@ class _SplashScreenState extends State<SplashScreen>
       child: Stack(
         alignment: Alignment.center,
         children: [
-
           // Precision sweeping arc (the signature animation)
-          Opacity(
-            opacity: (_arcFade.value * _breatheOpacity.value).clamp(0.0, 1.0),
-            child: CustomPaint(
-              size: const Size(sz + 36, sz + 36),
-              painter: _PrecisionArcPainter(
-                sweep: _arcSweep.value,
-                color: _gold,
+          AnimatedBuilder(
+            animation: timeline,
+            builder: (context, _) => Opacity(
+              opacity: _arcFade.value * _breatheOpacity.value,
+              child: CustomPaint(
+                size: const Size(sz + 36, sz + 36),
+                painter: _PrecisionArcPainter(
+                  sweep: _arcSweep.value,
+                  color: _gold,
+                ),
               ),
             ),
           ),
@@ -325,7 +332,7 @@ class _SplashScreenState extends State<SplashScreen>
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 border: Border.all(
-                  color: _maroon.withOpacity(0.4),
+                  color: _maroon.withAlpha((255 * 0.4).round()),
                   width: 0.8,
                 ),
               ),
@@ -345,22 +352,22 @@ class _SplashScreenState extends State<SplashScreen>
                   color: _surface,
                   boxShadow: [
                     BoxShadow(
-                      color: _maroon.withOpacity(0.35),
+                      color: _maroon.withAlpha((255 * 0.35).round()),
                       blurRadius: 40,
                       spreadRadius: 0,
                       offset: const Offset(0, 12),
                     ),
                     BoxShadow(
-                      color: Colors.black.withOpacity(0.55),
+                      color: Colors.black.withAlpha((255 * 0.55).round()),
                       blurRadius: 24,
                       spreadRadius: -4,
                       offset: const Offset(0, 8),
                     ),
                   ],
                 ),
-                // ── LOGO — Premium Image Asset ────
                 child: ClipOval(
                   child: _ShimmerOverlay(
+                    timeline: timeline,
                     child: Image.asset(
                       'assets/images/premium_medical_logo.png',
                       fit: BoxFit.cover,
@@ -370,7 +377,6 @@ class _SplashScreenState extends State<SplashScreen>
               ),
             ),
           ),
-
         ],
       ),
     );
@@ -379,18 +385,24 @@ class _SplashScreenState extends State<SplashScreen>
   // ── Thin gold progress line ────────────────────────────────────────────────
   Widget _buildProgressLine() {
     return Positioned(
-      bottom: 0, left: 0, right: 0,
+      bottom: 0,
+      left: 0,
+      right: 0,
       child: SizedBox(
         height: 2,
-        child: FractionallySizedBox(
-          alignment: Alignment.centerLeft,
-          widthFactor: _lineProgress.value,
+        child: AnimatedBuilder(
+          animation: timeline,
+          builder: (context, child) => FractionallySizedBox(
+            alignment: Alignment.centerLeft,
+            widthFactor: Curves.easeInOut.transform(timeline.value),
+            child: child,
+          ),
           child: Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 colors: [
-                  _gold.withOpacity(0.0),
-                  _gold.withOpacity(0.85),
+                  _gold.withAlpha((255 * 0.0).round()),
+                  _gold.withAlpha((255 * 0.85).round()),
                   _gold,
                 ],
                 stops: const [0.0, 0.4, 1.0],
@@ -405,13 +417,14 @@ class _SplashScreenState extends State<SplashScreen>
   // ── Top-right version label ────────────────────────────────────────────────
   Widget _buildVersionMark() {
     return Positioned(
-      top: 54, right: 28,
+      top: 54,
+      right: 28,
       child: FadeTransition(
         opacity: _tagFade,
         child: Text(
           "v2.0",
           style: TextStyle(
-            color: _muted.withOpacity(0.45),
+            color: _muted.withAlpha((255 * 0.45).round()),
             fontSize: 10,
             letterSpacing: 1.5,
             fontWeight: FontWeight.w400,
@@ -421,7 +434,6 @@ class _SplashScreenState extends State<SplashScreen>
     );
   }
 }
-
 
 // ══════════════════════════════════════════════════════════════════════════════
 //  PRECISION ARC PAINTER
@@ -433,7 +445,7 @@ class _SplashScreenState extends State<SplashScreen>
 
 class _PrecisionArcPainter extends CustomPainter {
   final double sweep; // 0.0 → 1.0
-  final Color  color;
+  final Color color;
 
   const _PrecisionArcPainter({required this.sweep, required this.color});
 
@@ -444,30 +456,35 @@ class _PrecisionArcPainter extends CustomPainter {
 
     // ── Cardinal tick marks (12, 3, 6, 9 o'clock) ────────────────────────
     final tickPaint = Paint()
-      ..color = color.withOpacity(0.20)
+      ..color = color.withAlpha((255 * 0.20).round())
       ..strokeWidth = 1.0
       ..strokeCap = StrokeCap.round;
 
     for (int i = 0; i < 4; i++) {
       final angle = (i / 4) * 2 * math.pi - math.pi / 2;
       final inner = Offset(
-          center.dx + math.cos(angle) * (radius - 8),
-          center.dy + math.sin(angle) * (radius - 8));
+        center.dx + math.cos(angle) * (radius - 8),
+        center.dy + math.sin(angle) * (radius - 8),
+      );
       final outer = Offset(
-          center.dx + math.cos(angle) * radius,
-          center.dy + math.sin(angle) * radius);
+        center.dx + math.cos(angle) * radius,
+        center.dy + math.sin(angle) * radius,
+      );
       canvas.drawLine(inner, outer, tickPaint);
     }
 
     // ── Small dots at 45° positions ───────────────────────────────────────
-    final dotPaint = Paint()..color = color.withOpacity(0.13);
+    final dotPaint = Paint()..color = color.withAlpha((255 * 0.13).round());
     for (int i = 0; i < 8; i++) {
       if (i % 2 == 0) continue; // skip cardinal positions
       final angle = (i / 8) * 2 * math.pi - math.pi / 2;
       canvas.drawCircle(
-        Offset(center.dx + math.cos(angle) * radius,
-            center.dy + math.sin(angle) * radius),
-        1.2, dotPaint,
+        Offset(
+          center.dx + math.cos(angle) * radius,
+          center.dy + math.sin(angle) * radius,
+        ),
+        1.2,
+        dotPaint,
       );
     }
 
@@ -495,7 +512,7 @@ class _PrecisionArcPainter extends CustomPainter {
         (t1 - t0) * 2 * math.pi + 0.003,
         false,
         Paint()
-          ..color = color.withOpacity(opacity.clamp(0.0, 1.0))
+          ..color = color.withAlpha((255 * (opacity.clamp(0.0, 1.0))).round())
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.8
           ..strokeCap = StrokeCap.butt,
@@ -510,14 +527,19 @@ class _PrecisionArcPainter extends CustomPainter {
     );
 
     // Outer soft glow
-    canvas.drawCircle(headPos, 8,
-        Paint()..color = color.withOpacity(0.10));
+    canvas.drawCircle(
+      headPos,
+      8,
+      Paint()..color = color.withAlpha((255 * 0.10).round()),
+    );
     // Mid glow
-    canvas.drawCircle(headPos, 4.5,
-        Paint()..color = color.withOpacity(0.22));
+    canvas.drawCircle(
+      headPos,
+      4.5,
+      Paint()..color = color.withAlpha((255 * 0.22).round()),
+    );
     // Bright core dot
-    canvas.drawCircle(headPos, 2.6,
-        Paint()..color = color);
+    canvas.drawCircle(headPos, 2.6, Paint()..color = color);
   }
 
   @override
@@ -525,113 +547,19 @@ class _PrecisionArcPainter extends CustomPainter {
       old.sweep != sweep || old.color != color;
 }
 
-
-// ══════════════════════════════════════════════════════════════════════════════
-//  SDC MONOGRAM PAINTER  (fallback if image fails to load)
-//  Renders "SDC" in a clean gold typographic style inside the circle
-// ══════════════════════════════════════════════════════════════════════════════
-
-class _SDCMonogramPainter extends CustomPainter {
-  final Color gold;
-  final Color ivory;
-
-  const _SDCMonogramPainter({required this.gold, required this.ivory});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-
-    // Outer ring
-    canvas.drawCircle(
-      center, size.width / 2 - 4,
-      Paint()
-        ..color = gold.withOpacity(0.25)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0,
-    );
-
-    // "SDC" text
-    final tp = TextPainter(
-      text: TextSpan(
-        text: "SDC",
-        style: TextStyle(
-          color: gold,
-          fontSize: size.width * 0.28,
-          fontWeight: FontWeight.w300,
-          letterSpacing: size.width * 0.04,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-
-    tp.paint(
-      canvas,
-      Offset(center.dx - tp.width / 2, center.dy - tp.height / 2),
-    );
-
-    // Small subtitle text
-    final sub = TextPainter(
-      text: TextSpan(
-        text: "SAVEETHA",
-        style: TextStyle(
-          color: ivory.withOpacity(0.35),
-          fontSize: size.width * 0.09,
-          fontWeight: FontWeight.w400,
-          letterSpacing: size.width * 0.018,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-
-    sub.paint(
-      canvas,
-      Offset(center.dx - sub.width / 2,
-          center.dy + tp.height / 2 + size.width * 0.04),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_SDCMonogramPainter old) => false;
-}
-
-// ══════════════════════════════════════════════════════════════════════════════
-//  SHIMMER OVERLAY WIDGET
-//  Applies a premium, sweeping linear gradient mask across its child widget
-// ══════════════════════════════════════════════════════════════════════════════
-
-class _ShimmerOverlay extends StatefulWidget {
+class _ShimmerOverlay extends StatelessWidget {
+  const _ShimmerOverlay({required this.timeline, required this.child});
+  final Animation<double> timeline;
   final Widget child;
-  const _ShimmerOverlay({required this.child});
-
-  @override
-  State<_ShimmerOverlay> createState() => _ShimmerOverlayState();
-}
-
-class _ShimmerOverlayState extends State<_ShimmerOverlay>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _shimmerController;
-
-  @override
-  void initState() {
-    super.initState();
-    _shimmerController = AnimationController(
-      duration: const Duration(milliseconds: 2200),
-      vsync: this,
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _shimmerController.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
     return AnimatedBuilder(
-      animation: _shimmerController,
+      animation: timeline,
+      child: child,
       builder: (context, child) {
-        final double slide = _shimmerController.value;
+        final slide = (timeline.value * 3800 / 2200) % 1;
         return ShaderMask(
           blendMode: BlendMode.srcATop,
           shaderCallback: (bounds) {
@@ -640,15 +568,17 @@ class _ShimmerOverlayState extends State<_ShimmerOverlay>
               end: Alignment(-1.0 + 3.0 * slide, 1.0),
               colors: [
                 Colors.transparent,
-                const Color(0xFFC9A84C).withOpacity(0.15),
-                const Color(0xFFC9A84C).withOpacity(0.75), // Gold shimmer
-                const Color(0xFFC9A84C).withOpacity(0.15),
+                const Color(0xFFC9A84C).withAlpha((255 * 0.15).round()),
+                const Color(
+                  0xFFC9A84C,
+                ).withAlpha((255 * 0.75).round()), // Gold shimmer
+                const Color(0xFFC9A84C).withAlpha((255 * 0.15).round()),
                 Colors.transparent,
               ],
               stops: const [0.0, 0.35, 0.5, 0.65, 1.0],
             ).createShader(bounds);
           },
-          child: widget.child,
+          child: child,
         );
       },
     );

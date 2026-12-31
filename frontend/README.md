@@ -1,7 +1,7 @@
 # <p align="center">Saveetha Oral Sentry (Oral Ulcer AI)</p>
 
 <p align="center">
-  <strong>A Hybrid Clinical-Grade Decision Support System for Oral Lesion Screening and Risk Stratification</strong>
+  <strong>A Hybrid Decision Support Research Prototype for Oral Lesion Screening and Risk Stratification</strong>
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
   <a href="#app-interface-and-demo">App Demo</a> •
   <a href="#system-architecture">System Architecture</a> •
   <a href="#hybrid-ai-inference-engine">Hybrid AI Deep Dive</a> •
-  <a href="#spss-statistical-results">SPSS Results</a> •
+  <a href="#platform-comparison">Platform comparison</a> •
   <a href="#installation-and-setup">Setup Guide</a>
 </p>
 
@@ -37,15 +37,13 @@
 
 Saveetha Oral Sentry is an advanced mobile-web clinical decision support application designed to assist dental professionals and clinicians in the early screening, risk stratification, and monitoring of oral ulcers and potentially malignant oral disorders (OPMDs).
 
-Rather than relying on a simple "black-box" visual model, this system employs a hybrid assessment pipeline that cross-evaluates a patient's tabular clinical features, medical history, and OpenCV image heuristics alongside a deep learning convolutional neural network (CNN) image model. By providing explainable risk scores and actionable biopsy recommendations, it helps clinicians speed up critical patient referrals, prevent unnecessary biopsies, and optimize diagnostic workflows.
-
----
+The screening workflow combines a clinical form with a photograph. The risk score is a research output. Clinical accuracy, class mapping and decision thresholds still require independent validation. No patient outcome study is included.
 
 ## Key Features
 
-* **Clinician Onboarding and Security**: Secure token-based session management (PyJWT) with password reset capabilities utilizing an OTP system sent via Gmail SMTP.
+* **Clinician sign-in** uses tokens and supports password reset by email through the configured provider.
 * **Premium "Surgical Luxury" UI**: Built with a dark maroon and gold aesthetic specifically designed for clinical and hospital environments.
-* **Patient Case Management**: Complete profile management with secure login sessions, allowing doctors to review patient history and visit logs.
+* **Patient Case Management**: Complete profile management with authenticated sessions, allowing doctors to review patient history and visit logs.
 * **Explainable Hybrid AI**: Risk scores calculated dynamically by fusing visual predictions (Deep Learning) and patient diagnostic variables (Machine Learning) using red-flag rules.
 * **Computer Vision Processing**: OpenCV heuristics run locally to isolate and check for lesion color intensity (Erythema), margins, and borders.
 * **Visual Analytics**: Interactive fl_charts detailing patient risk distributions over time.
@@ -77,13 +75,13 @@ Saveetha Oral Sentry facilitates a seamless, end-to-end diagnostic workflow desi
    * **Step D (Associated Findings)**: Records lymph node palpation (tenderness, mobility), weight loss, fever, or paraesthesia.
 5. **Ulcer Photography**: Using the device's native camera, the clinician takes a clear photo of the oral ulcer.
 6. **Multi-Modal AI Risk Assessment**: Pressing "Process AI Analysis" securely uploads the raw clinical JSON and photograph to the FastAPI backend.
-7. **Diagnostics Breakdown & Report Sharing**: The clinician receives an instant combined risk rating (Low, Intermediate, High) with recommendations and confidence intervals. They can generate and print a formal clinical PDF referral report with signature blocks for department head sign-off.
+7. **Diagnostics Breakdown & Report Sharing**: The clinician receives an instant combined risk rating (Low, Intermediate, High) with recommendations and a clinical agreement indicator. They can generate and print a formal clinical PDF referral report with signature blocks for department head sign-off.
 
 ---
 
 ## System Architecture
 
-The application is deployed on a modern, production-grade cloud architecture with $0 cost:
+The deployment configuration connects the following components.
 
 ```mermaid
 graph TD
@@ -99,7 +97,7 @@ graph TD
     
     subgraph SupabaseCloud [Database & Storage - Supabase]
         DB[(PostgreSQL Database)]
-        Storage[(Public Storage Buckets)]
+        Storage[(Private Storage)]
     end
     
     subgraph EmailService [Google Apps Script API]
@@ -118,16 +116,15 @@ graph TD
 A high-performance, cross-platform client that compiles natively to Android/iOS and Web. It features interactive dashboard analytics, dynamic API host switching, direct image capture/upload, and automated clinical PDF report generation.
 
 ### 2. Cloud Backend API (FastAPI & Hugging Face Spaces)
-A Python server running inside a secure Docker container on Hugging Face Spaces. It handles token-based authentications, runs OpenCV image preprocessing, and executes the deep learning models concurrently.
+The Docker configuration serves FastAPI on Hugging Face Spaces. The backend authenticates clinicians, runs clinical scoring, then processes the photograph.
 
 ### 3. Cloud Database & Storage (Supabase)
 * **PostgreSQL:** Managed database storing clinician profiles, patient records, and case files.
-* **Supabase Storage:** A public storage bucket (`clinical-images`) containing clinician avatars, patient photos, and lesion uploads, which are served to clients globally via CDN URLs.
+* **Supabase Storage** uses a private bucket for new uploads. The server issues temporary image links after checking access. Without a storage client, local media lives under the backend static directory. Persist that directory outside ephemeral containers.
 
-### 4. Transactional Email API (Google Apps Script)
-An HTTP web service that forwards OTP codes through Google's own SMTP servers, bypassing typical cloud server port blocks and SPF/DMARC checks to guarantee real-time inbox delivery.
+### 4. Email delivery
 
----
+Password reset tries the configured email providers. For Brevo, set `BREVO_API_KEY` and a verified `SENDER_EMAIL`. Codes expire after ten minutes or five incorrect attempts. The database stores only a keyed digest of each active code and shares attempt limits across workers.
 
 ## Database Schema & Relations
 
@@ -181,153 +178,68 @@ erDiagram
 ```
 
 ### Database Tables Breakdown
-* **`clinicians` Table**: Stores the credential records of registered dental professionals. Hashed credentials (`pass_hash` using bcrypt SHA-256) are used for authentication.
+* **`clinicians` Table**: Stores the credential records of registered dental professionals. Hashed credentials (`pass_hash` using bcrypt) are used for authentication.
 * **`patients` Table**: Houses persistent profiles of clinical patients. `clinical_json` stores structured demographics and history states that auto-populate on lookup.
-* **`cases` Table**: Captures individual diagnostic records. Each case stores the final fused AI scores, biopsy guidelines, confidence markers, risk explanation bullets (`risk_explanation_json`), and differential diagnosis suggestions (`suggestions_json`).
+* **`cases` Table**: Captures individual diagnostic records. Each case stores the final fused AI scores, biopsy guidelines, clinical agreement indicators, risk explanation bullets (`risk_explanation_json`), and differential diagnosis suggestions (`suggestions_json`).
 * **`app_settings` Table**: Stores internal application configurations and global metadata variables.
 
 ---
 
 ## Hybrid AI Inference Engine
 
-The core clinical value of Saveetha Oral Sentry is its hybrid risk model. It integrates three separate analytical methods to compute a final risk percentage:
+The tabular pipeline in `clinical_model.pkl` uses scaling, categorical encoding and logistic regression. The server computes a capped clinical rule score and rounds the clinical blend to one decimal. The active image checkpoint is `oral_risk_mobilenet_cv_grouped.h5`. OpenCV provides whole-frame observations and never replaces failed model inference.
 
-```mermaid
-graph TD
-    %% Inputs
-    A[Lesion Image File] -->|Step 1: Upload| D[/predict_full endpoint/]
-    B[Patient History & Exam Data] -->|Step 1: Upload| D
-    
-    %% Processing splits
-    D -->|Extracts Tabular Data| E[clinical_model.pkl Scikit-Learn]
-    D -->|Extracts Image| F[oral_risk_mobilenet.h5 TensorFlow]
-    D -->|Runs OpenCV| G[Computer Vision Heuristics]
-    
-    %% Internal steps
-    subgraph FastAPI Backend App
-        E -->|Calculates| H[Clinical Risk Score 60%]
-        F -->|Calculates| I[Visual Risk Score 40%]
-        G -->|Detects| J[Erythema, Margins, Textures]
-        
-        H -->|Weighted Integration| K[Final Risk Score 0-100%]
-        I -->|Weighted Integration| K
-        
-        K -->|Triggers| L[Risk Category & Recommendation]
-    end
-    
-    %% Output to UI
-    L -->|JSON Response| M[Flutter App UI Dashboard]
-    J -->|JSON Response| M
+```text
+clinical = round(0.40 * tabular + 0.60 * rules, 1)
+final = round(0.60 * clinical + 0.40 * visual, 2)
+clinical agreement = max(50, 100 - abs(tabular - rules))
 ```
 
-### 1. Tabular Machine Learning (clinical_model.pkl) - 60% Weight
-* Evaluates patient demographics (age, sex), habits (smoking status, duration, alcohol intake), clinical examination metrics (site, size, shape, margins), and red-flag symptoms (induration, node mobility, paraesthesia).
-* Uses a Scikit-Learn Random Forest model to calculate a clinical risk probability.
+The effective contributions before rounding are 24% tabular, 36% rules and 40% visual. The API retains the field name `confidence` for compatibility. It measures agreement between the two clinical components and excludes the image. The full assessment uses 35 and 70 as the intermediate and high cutoffs. Clinical-only analysis retains 40 and 75. Suggestions follow the returned category. The server commits completed assessments and retains the inputs used. Cases with missing demographics, invalid images or failed inference require a retry.
 
-### 2. Visual Deep Learning (oral_risk_mobilenet.h5) - 40% Weight
-* Implements a Convolutional Neural Network (CNN) built on a pre-trained MobileNetV2 architecture, optimized for clinical mobile environments.
-* Analyzes pixel variations, lesion shape, color, and cell-boundary irregularities.
+## Platform comparison
 
-### 3. OpenCV Color and Texture Heuristics
-* Runs real-time image filter processes to compute structural redness indicators (Erythema intensity) and boundary definitions.
-* Generates clear, human-readable visual flags (e.g., "Irregular borders detected", "High redness index").
+The supplied CSV contains 25 simulated observations per platform. Reproduce the values with `python compare_platforms.py` and SciPy. These are unadjusted two-sided independent equal-variance t-tests. Data consumption has no recorded unit. Archived screenshots and earlier spreadsheets may differ. This exercise measures no diagnostic outcomes.
 
-### Hybrid Risk Score Integration
-$$\text{Final Risk Score} = (\text{Clinical Score} \times 0.6) + (\text{Visual Score} \times 0.4)$$
-
-The final score categorizes cases into risk profiles:
-* **High Risk (>= 70%)**: Action: Urgent Biopsy Required.
-* **Intermediate Risk (35% - 69%)**: Action: Close Monitoring / Incisional Biopsy.
-* **Low Risk (< 35%)**: Action: Topical Management / Review in 2 weeks.
-
----
-
-## SPSS Statistical Results
-
-To validate the application's real-world usability and efficiency, we conducted a rigorous comparative usability study between the Android Native Client and Web Client versions across 50 simulated clinical test cases. The data was analyzed using IBM SPSS Statistics (Independent Samples T-Test).
-
-### Platform Performance Summary Table
-
-| Evaluation Criteria | Android (Mean) | Web (Mean) | P-Value (Sig. 2-tailed) | Statistical Significance |
-| :--- | :---: | :---: | :---: | :---: |
-| **Speed (Execution)** | 120.0 ms | 257.0 ms | **0.001** | Highly Significant (p < 0.05) |
-| **Response Time** | 1.24 s | 2.66 s | **0.002** | Highly Significant (p < 0.05) |
-| **User Satisfaction** | 4.60 / 5 | 3.60 / 5 | **0.012** | Significant (p < 0.05) |
-| **Ease of Use (SUS)** | 4.42 / 5 | 3.68 / 5 | **0.008** | Significant (p < 0.05) |
-| **Efficiency (Task Time)** | 45.8 s | 68.4 s | **0.003** | Significant (p < 0.05) |
-| **Error Rate (Avg)** | 0.20 | 1.40 | **0.004** | Significant (p < 0.05) |
-| **Data Consumption** | 30.15 ms | 28.00 ms | **0.209** | Not Significant (p > 0.05) |
-
-*Note: The Android application demonstrated significantly faster performance, higher usability scores (SUS), and lower error rates due to native hardware acceleration and custom mobile optimizations.*
-
-### SPSS Output Screenshots and Bar Graphs
-
-#### 1. SPSS Output Viewer T-Test Results
-<p align="center">
-  <img src="docs/images/spss_output.png" width="600" alt="SPSS Output Viewer T-Test">
-</p>
-
-#### 2. Key Performance Metrics Comparison (95% Confidence Interval)
-| Mean Execution Speed (ms) | Mean Usability Rating (1-5) | Mean Data Consumption |
-| :---: | :---: | :---: |
-| <img src="docs/images/spss_speed_bar.png" width="250"> | <img src="docs/images/spss_usability_bar.png" width="250"> | <img src="docs/images/spss_dataconsumption_bar.png" width="250"> |
-
----
+| Metric | Android | Web | p |
+|---|---:|---:|---:|
+| Speed (ms) | 120.84 | 258.8 | 6.792e-44 |
+| Response (s) | 1.264 | 2.7 | 5.423e-28 |
+| Satisfaction | 4.64 | 3.6 | 1.625e-9 |
+| Usability | 4.468 | 3.64 | 1.577e-11 |
+| Task time (s) | 45.92 | 68.96 | 7.608e-19 |
+| Error rate | 0.28 | 1.6 | 6.186e-9 |
+| Data consumption | 30.15 | 28 | 0.01704 |
 
 ## Installation and Setup
 
-### Prerequisites
+Use Flutter with Dart 3.11 or later and Python 3.12 as in the Docker image. Run the backend commands inside `backend` and the client commands inside `frontend`. Keep the two processes in separate terminals.
 
-* **Flutter SDK**: v3.16.x or newer
-* **Python**: v3.10.x or newer
-* **PostgreSQL**: v14.x or newer
-* **Dart**: v3.x
+```sh
+python -m pip install -r requirements.txt
+python -m unittest -v test_assessments
+python app.py
+```
 
-### Backend Setup (FastAPI)
+For a fresh local environment copy `.env.example` to `.env` before starting the server. Preserve existing credentials and keep local files out of Git. The example selects SQLite. For an isolated run in a workspace with cloud credentials, set `SENTRY_LOAD_ENV=0` and explicitly provide a disposable `DATABASE_URL`. The automated API tests isolate their own SQLite database and do not load cloud settings.
 
-1. Navigate to the backend directory:
-   ```bash
-   cd ML_backend
-   ```
-2. Install Python dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-3. Set your environment variables (create a `.env` file or export them):
-   ```env
-   DATABASE_URL=postgresql://username:password@localhost:5432/oral_ulcer_ai
-   ```
-4. Place your model files (`clinical_model.pkl` and `oral_risk_mobilenet.h5`) into the root of the `ML_backend` folder.
-5. Run the FastAPI development server:
-   ```bash
-   uvicorn app:app --host 0.0.0.0 --port 8000 --reload
-   ```
+```sh
+flutter pub get
+flutter test
+flutter run -d chrome --web-port=8080 --dart-define=API_BASE_URL=http://localhost:5000
+```
 
-### Frontend Setup (Flutter)
+The default client targets the hosted API. A saved server override takes precedence. Changing servers signs the clinician out. Docker defaults to 7860, while the local server defaults to 5000. Configure `WEB_ORIGINS` for additional web origins.
 
-1. Navigate to the frontend directory:
-   ```bash
-   cd flutter_application_1
-   ```
-2. Fetch Dart dependencies:
-   ```bash
-   flutter pub get
-   ```
-3. Build the application:
-   * **Android APK release**:
-     ```bash
-     flutter build apk --release
-     ```
-   * **Web Client compilation**:
-     ```bash
-     flutter build web --release
-     ```
-4. Run the application locally in development mode:
-   ```bash
-   flutter run
-   ```
+### Deployment checklist
 
----
+Use the [backend settings template](../backend/.env.example) to configure the host. Keep live credentials in the hosting provider's secret store.
+
+1. Rotate credentials if exposed. Set a fresh random `JWT_SECRET_KEY` of at least 32 characters in the hosting secret store. Production and Hugging Face Spaces require a stable key across workers. Local development alone can use a temporary key.
+2. Create the private `clinical-private` bucket or configure `PRIVATE_MEDIA_BUCKET` to point at an existing private bucket. The storage client needs permission to inspect it and upload and download objects. Make the legacy `clinical-images` bucket private as well. Existing Supabase public references from the configured project are read through the authenticated server. Verify retention and revoke prior public access separately.
+3. Set `CLINICIAN_TEAM_IDS` to the comma-separated database IDs of verified staff who should share one departmental view. Others can access only their records. Case completion and correction remain with the author. Review existing assignments before rollout. List views show one latest visit per patient. Analytics selects the latest completed assessment. Patient history retains all visits.
+4. Release clients with authenticated prediction support together with the backend. Confirm login, photos, uploads and exports in staging. Older clients require an update. Do not publish historical patient images, logs or credentials. Removing local files from tracking does not erase old commits.
+5. See [test evidence](../testing_reports/README.md) for the difference between executed tests, plans and historical simulations. The current regression tests use synthetic data and controlled model outputs.
 
 ## API Reference
 
@@ -337,8 +249,8 @@ To validate the application's real-world usability and efficiency, we conducted 
   ```json
   {
     "name": "Dr. Sanhith",
-    "email": "doctor@hospital.org",
-    "password": "SecurePassword123"
+    "email": "doctor@gmail.com",
+    "password": "<unique password with letters, numbers and a symbol>"
   }
   ```
 * **Response (Success)**:
@@ -349,13 +261,15 @@ To validate the application's real-world usability and efficiency, we conducted 
     "user": {
       "id": 1,
       "name": "Dr. Sanhith",
-      "email": "doctor@hospital.org",
+      "email": "doctor@gmail.com",
       "photo_path": ""
     }
   }
   ```
 
 ### POST /predict_full (Hybrid AI Scoring Endpoint)
+
+Requires an authenticated bearer token and a pending case owned by that clinician. Successful responses contain `saved: true`. The legacy completion route only acknowledges existing results.
 
 * **Type**: `Multipart Form-Data`
 * **Parameters**:
@@ -366,7 +280,8 @@ To validate the application's real-world usability and efficiency, we conducted 
   ```json
   {
     "success": true,
-    "finalRiskScore": 76.5,
+    "saved": true,
+    "finalRiskScore": 76.48,
     "clinicalRiskScore": 82.0,
     "visualRiskScore": 68.2,
     "riskCategory": "High Risk",
@@ -388,7 +303,7 @@ To validate the application's real-world usability and efficiency, we conducted 
 
 ## Future Roadmap
 
-- [ ] **Real-Time Cloud Synchronization**: Implement Firebase / Supabase synchronizations to enable multi-device medical workflows.
+- [ ] **Model validation**: Establish patient-level splits and evaluate calibration and performance against independent outcomes.
 - [ ] **Retraining & Expansion**: Re-train the CNN model with 10,000+ clinical images across diverse demographic profiles.
 - [ ] **Cross-Platform Release**: Deploy to Apple App Store for native iOS device support.
 

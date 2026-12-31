@@ -1,8 +1,9 @@
+import 'app_info.dart';
+import 'design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:pdf/pdf.dart';
@@ -13,7 +14,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'db/local_db.dart';
 import 'db/session.dart';
 
-// Profile Page — Overhauled Clinical Credentials & Advanced Logs Suite
+// Profile Page · Overhauled Clinical Credentials & Advanced Logs Suite
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -23,14 +24,6 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage>
     with SingleTickerProviderStateMixin {
-  static const Color _bg      = Color(0xFFFAF7F4);
-  static const Color _surface = Color(0xFFFFFFFF);
-  static const Color _maroon  = Color(0xFF7B1E3A);
-  static const Color _maroonD = Color(0xFF5C1028);
-  static const Color _gold    = Color(0xFFC9A84C);
-  static const Color _muted   = Color(0xFF9E8A8F);
-  static const Color _border  = Color(0xFFE8DDD8);
-  static const Color _text    = Color(0xFF1E0A10);
 
   late AnimationController _fadeCtrl;
   late Animation<double> _fade;
@@ -59,14 +52,14 @@ class _ProfilePageState extends State<ProfilePage>
   bool _loadingRecent = true;
 
   // Advanced Credentials state
-  String _licenseNo = 'DCI-98745-A';
+  String _licenseNo = '';
   List<Offset?> _signaturePoints = [];
 
   @override
   void initState() {
     super.initState();
     _fadeCtrl = AnimationController(
-        duration: const Duration(milliseconds: 600), vsync: this)..forward();
+        duration: const Duration(milliseconds: 160), vsync: this)..forward();
     _fade = CurvedAnimation(parent: _fadeCtrl, curve: Curves.easeOut);
     _loadStats();
   }
@@ -101,7 +94,7 @@ class _ProfilePageState extends State<ProfilePage>
     final biometric = prefs.getBool('pref_biometric_login') ?? false;
     final autoLock = prefs.getString('pref_auto_lock_time') ?? 'Never';
     final offline = prefs.getBool('pref_offline_mode') ?? false;
-    final license = prefs.getString('pref_license_no') ?? 'DCI-98745-A';
+    final license = prefs.getString('pref_license_no') ?? '';
 
     // Load signature points
     List<Offset?> sigPoints = [];
@@ -153,19 +146,19 @@ class _ProfilePageState extends State<ProfilePage>
     if (old.isEmpty || next.isEmpty || conf.isEmpty) {
       _snack('Please fill all fields.'); return;
     }
-    if (next.length < 6) { _snack('New password must be at least 6 characters.'); return; }
+    if (next.runes.length < 12) { _snack('New password must be at least 12 characters.'); return; }
     if (next != conf)    { _snack('Passwords do not match.'); return; }
 
     setState(() => _changingPw = true);
-    final ok = await LocalDb.instance.changePassword(
+    final problem = await LocalDb.instance.changePassword(
         Session.instance.email!, old, next);
     if (mounted) {
       setState(() { _changingPw = false; });
-      if (ok) {
+      if (problem == null) {
         setState(() { _pwSuccess = true; _showPwForm = false; });
         _oldPassCtrl.clear(); _newPassCtrl.clear(); _confPassCtrl.clear();
       } else {
-        _snack('Current password is incorrect.');
+        _snack(problem);
       }
     }
   }
@@ -173,7 +166,7 @@ class _ProfilePageState extends State<ProfilePage>
   void _snack(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(msg, style: const TextStyle(color: Colors.white)),
-      backgroundColor: _maroon,
+      backgroundColor: context.palette.action,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       margin: const EdgeInsets.all(16),
@@ -183,11 +176,12 @@ class _ProfilePageState extends State<ProfilePage>
   Future<void> _pickProfilePhoto() async {
     showModalBottomSheet(
       context: context,
+      sheetAnimationStyle: SentryMotion.sheet(context),
       backgroundColor: Colors.transparent,
       builder: (BuildContext context) {
         return Container(
-          decoration: const BoxDecoration(
-            color: _surface,
+          decoration: BoxDecoration(
+            color: context.palette.surface,
             borderRadius: BorderRadius.only(
               topLeft: Radius.circular(24),
               topRight: Radius.circular(24),
@@ -201,10 +195,10 @@ class _ProfilePageState extends State<ProfilePage>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
+                  Text(
                     "UPDATE PROFILE PHOTO",
                     style: TextStyle(
-                      color: _maroon,
+                      color: context.palette.brand,
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 1.5,
@@ -212,7 +206,7 @@ class _ProfilePageState extends State<ProfilePage>
                   ),
                   IconButton(
                     onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close, color: _muted, size: 20),
+                    icon: Icon(Icons.close, color: context.palette.secondary, size: 20),
                   ),
                 ],
               ),
@@ -255,7 +249,7 @@ class _ProfilePageState extends State<ProfilePage>
     required VoidCallback onTap,
   }) {
     return Material(
-      color: _bg,
+      color: context.palette.paper,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: onTap,
@@ -264,16 +258,16 @@ class _ProfilePageState extends State<ProfilePage>
           padding: const EdgeInsets.symmetric(vertical: 24),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: _border),
+            border: Border.all(color: context.palette.line),
           ),
           child: Column(
             children: [
-              Icon(icon, color: _maroon, size: 32),
+              Icon(icon, color: context.palette.brand, size: 32),
               const SizedBox(height: 8),
               Text(
                 label,
-                style: const TextStyle(
-                  color: _text,
+                style: TextStyle(
+                  color: context.palette.ink,
                   fontSize: 14,
                   fontWeight: FontWeight.w700,
                 ),
@@ -701,7 +695,7 @@ class _ProfilePageState extends State<ProfilePage>
                       color: const PdfColor.fromInt(0xFF7B1E3A),
                       alignment: pw.Alignment.center,
                       child: pw.Text(
-                        "VERIFIED DIGITAL CLINICAL CREDENTIAL",
+                        "CLINICIAN PROFILE",
                         style: pw.TextStyle(
                           color: PdfColors.white,
                           fontSize: 4.5,
@@ -737,12 +731,13 @@ class _ProfilePageState extends State<ProfilePage>
   }
 
   Widget _buildProfileImage() {
+    final palette = context.palette;
     final path = Session.instance.photoPath;
     if (path == null || path.isEmpty) {
       return Center(
         child: Text(Session.instance.initial,
-            style: const TextStyle(
-                color: _maroon,
+            style: TextStyle(
+                color: palette.brand,
                 fontSize: 36,
                 fontWeight: FontWeight.w800)),
       );
@@ -760,18 +755,15 @@ class _ProfilePageState extends State<ProfilePage>
         height: 90,
         errorBuilder: (context, error, stackTrace) => Center(
           child: Text(Session.instance.initial,
-              style: const TextStyle(
-                  color: _maroon,
+              style: TextStyle(
+                  color: palette.brand,
                   fontSize: 36,
                   fontWeight: FontWeight.w800)),
         ),
         loadingBuilder: (context, child, loadingProgress) {
           if (loadingProgress == null) return child;
-          return const Center(
-            child: CircularProgressIndicator(
-              color: _maroon,
-              strokeWidth: 2,
-            ),
+          return Center(
+            child: EqualizerBars(color: palette.brand, semanticsLabel: 'Loading photo'),
           );
         },
       );
@@ -785,8 +777,8 @@ class _ProfilePageState extends State<ProfilePage>
     } else {
       return Center(
         child: Text(Session.instance.initial,
-            style: const TextStyle(
-                color: _maroon,
+            style: TextStyle(
+                color: palette.brand,
                 fontSize: 36,
                 fontWeight: FontWeight.w800)),
       );
@@ -795,23 +787,21 @@ class _ProfilePageState extends State<ProfilePage>
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.palette;
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: palette.paper,
       body: FadeTransition(
         opacity: _fade,
         child: CustomScrollView(slivers: [
           SliverAppBar(
             pinned: true, 
-            expandedHeight: 220,
-            backgroundColor: _maroon,
+            expandedHeight: 242,
+            backgroundColor: palette.action,
             elevation: 0,
             automaticallyImplyLeading: false,
             flexibleSpace: FlexibleSpaceBar(
               background: Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(colors: [_maroonD, _maroon],
-                      begin: Alignment.topLeft, end: Alignment.bottomRight),
-                ),
+                decoration: palette.cover,
                 child: SafeArea(child: Column(
                   mainAxisAlignment: MainAxisAlignment.center, children: [
                   const SizedBox(height: 20),
@@ -824,9 +814,9 @@ class _ProfilePageState extends State<ProfilePage>
                         width: 90, height: 90,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: _surface,
-                          border: Border.all(color: _gold, width: 2.5),
-                          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.3),
+                          color: palette.surface,
+                          border: Border.all(color: palette.gold, width: 2.5),
+                          boxShadow: [BoxShadow(color: Colors.black.withAlpha((255 * 0.3).round()),
                               blurRadius: 20, offset: const Offset(0, 8))],
                         ),
                         child: ClipOval(
@@ -839,22 +829,23 @@ class _ProfilePageState extends State<ProfilePage>
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text("DR. ${Session.instance.displayName.toUpperCase()}",
-                          style: const TextStyle(color: Colors.white, fontSize: 20,
-                              fontWeight: FontWeight.w800, letterSpacing: 1.0)),
+                      Flexible(child: Text("Dr. ${Session.instance.displayName}",
+                          maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white, fontSize: 21,
+                              fontWeight: FontWeight.w700, letterSpacing: -.2))),
                       const SizedBox(width: 6),
                       Semantics(
-                        label: "License Verification",
+                        label: "Professional registration",
                         button: true,
                         child: GestureDetector(
                           onTap: _showLicenseDialog,
                           child: Container(
                             padding: const EdgeInsets.all(2),
-                            decoration: const BoxDecoration(
-                              color: Colors.white,
+                            decoration: BoxDecoration(
+                              color: palette.surface,
                               shape: BoxShape.circle,
                             ),
-                            child: const Icon(Icons.verified, color: Colors.blue, size: 18),
+                            child: Icon(Icons.badge_outlined, color: palette.secondary, size: 18),
                           ),
                         ),
                       ),
@@ -862,25 +853,26 @@ class _ProfilePageState extends State<ProfilePage>
                   ),
                   const SizedBox(height: 4),
                   Semantics(
-                    label: "License Verification",
+                    label: "Professional registration",
                     button: true,
                     child: GestureDetector(
                       onTap: _showLicenseDialog,
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
-                          color: _gold.withOpacity(0.2),
+                          color: palette.gold.withAlpha((255 * 0.2).round()),
                           borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: _gold.withOpacity(0.5)),
+                          border: Border.all(color: palette.gold.withAlpha((255 * 0.5).round())),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.shield_outlined, color: _gold, size: 10),
+                            const Icon(Icons.shield_outlined, color: Sentry.champagne, size: 14),
                             const SizedBox(width: 4),
-                            Text("VERIFIED: $_licenseNo",
-                                style: const TextStyle(color: _gold, fontSize: 9,
-                                    fontWeight: FontWeight.w700, letterSpacing: 1.0)),
+                            Flexible(child: Text(_licenseNo.isEmpty ? "Add registration number" : "Registration $_licenseNo",
+                              maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Sentry.champagne, fontSize: 13,
+                                  fontWeight: FontWeight.w600))),
                           ],
                         ),
                       ),
@@ -891,26 +883,28 @@ class _ProfilePageState extends State<ProfilePage>
             ),
           ),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 40),
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 88),
             sliver: SliverList(delegate: SliverChildListDelegate([
-              _infoCard(),
-              const SizedBox(height: 20),
-              _achievementsRow(),
-              const SizedBox(height: 20),
-              _badgeCard(),
-              const SizedBox(height: 20),
+              ClinicalColumns(children: [
+                Expanded(child: _infoCard()),
+                const SizedBox(width: 18),
+                Expanded(child: _badgeCard()),
+              ]),
+              const SizedBox(height: 18),
               _signatureCard(),
-              const SizedBox(height: 20),
+              const SizedBox(height: 18),
               _statsCard(),
-              const SizedBox(height: 20),
-              _recentAnalyticsCard(),
-              const SizedBox(height: 20),
-              _recentActivityCard(),
-              const SizedBox(height: 20),
+              const SizedBox(height: 18),
+              ClinicalColumns(children: [
+                Expanded(child: _recentAnalyticsCard()),
+                const SizedBox(width: 18),
+                Expanded(child: _recentActivityCard()),
+              ]),
+              const SizedBox(height: 18),
               _securityStatusCard(),
-              const SizedBox(height: 20),
+              const SizedBox(height: 18),
               _pwSection(),
-              const SizedBox(height: 20),
+              const SizedBox(height: 18),
               if (_pwSuccess) _pwSuccessBanner(),
               const SizedBox(height: 28),
               _signOutButton(context),
@@ -923,9 +917,9 @@ class _ProfilePageState extends State<ProfilePage>
 
   Widget _infoCard() => _card(
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text("PROFESSIONAL INFO",
-          style: TextStyle(color: _muted, fontSize: 9,
-              fontWeight: FontWeight.w800, letterSpacing: 2.0)),
+      Text("PROFESSIONAL INFO",
+          style: TextStyle(color: context.palette.secondary, fontSize: 12,
+              fontWeight: FontWeight.w800, letterSpacing: 0.4)),
       const SizedBox(height: 16),
       _infoRow(Icons.email_outlined, "Email Address", Session.instance.email ?? "N/A"),
       const Divider(height: 24),
@@ -938,200 +932,30 @@ class _ProfilePageState extends State<ProfilePage>
   );
 
   Widget _infoRow(IconData icon, String label, String value) => Row(children: [
-    Icon(icon, color: _maroon, size: 20),
+    Icon(icon, color: context.palette.brand, size: 20),
     const SizedBox(width: 14),
     Expanded(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label, style: const TextStyle(color: _muted, fontSize: 10, fontWeight: FontWeight.w500)),
-        Text(value, style: const TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.w600)),
+        Text(label, style: TextStyle(color: context.palette.secondary, fontSize: 12, fontWeight: FontWeight.w500)),
+        if (icon == Icons.email_outlined)
+          ProfileEmail(value, style: TextStyle(color: context.palette.ink, fontSize: 13, fontWeight: FontWeight.w600))
+        else
+          Text(value, style: TextStyle(color: context.palette.ink, fontSize: 13, fontWeight: FontWeight.w600)),
       ]),
     ),
   ]);
-
-  Widget _achievementsRow() {
-    final hasBronze = _totalCases >= 1;
-    final hasSilver = _totalCases >= 5;
-    final hasGold = _highRisk >= 2;
-
-    return _card(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            "CLINICAL MILESTONES & ACHIEVEMENTS",
-            style: TextStyle(
-              color: _muted,
-              fontSize: 9,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 2.0,
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              _achievementBadge(
-                icon: Icons.shield_outlined,
-                title: "Screening Rookie",
-                desc: "Complete 1 patient screening assessment to start diagnostic logs.",
-                unlocked: hasBronze,
-                color: const Color(0xFFCD7F32), // Bronze
-              ),
-              _achievementBadge(
-                icon: Icons.emoji_events_outlined,
-                title: "Diagnostic Veteran",
-                desc: "Perform 5 patient assessments to establish historical cases log.",
-                unlocked: hasSilver,
-                color: const Color(0xFFC0C0C0), // Silver
-              ),
-              _achievementBadge(
-                icon: Icons.local_fire_department_outlined,
-                title: "Risk Sentinel",
-                desc: "Accurately flag and review 2 high-risk oral ulcer cases.",
-                unlocked: hasGold,
-                color: _gold, // Gold
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _achievementBadge({
-    required IconData icon,
-    required String title,
-    required String desc,
-    required bool unlocked,
-    required Color color,
-  }) {
-    return Semantics(
-      label: title,
-      button: true,
-      child: GestureDetector(
-      onTap: () => _showAchievementDetail(title, desc, unlocked, color),
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: unlocked ? color.withOpacity(0.12) : Colors.black.withOpacity(0.04),
-              border: Border.all(
-                color: unlocked ? color : _border,
-                width: 2.0,
-              ),
-              boxShadow: unlocked
-                  ? [BoxShadow(color: color.withOpacity(0.1), blurRadius: 8, spreadRadius: 1)]
-                  : [],
-            ),
-            child: Icon(
-              icon,
-              color: unlocked ? color : _muted.withOpacity(0.4),
-              size: 26,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            title,
-            style: TextStyle(
-              color: unlocked ? _text : _muted,
-              fontSize: 10,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            unlocked ? "UNLOCKED" : "LOCKED",
-            style: TextStyle(
-              color: unlocked ? color : _muted.withOpacity(0.6),
-              fontSize: 8,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.5,
-            ),
-          ),
-        ],
-      ),
-      ),
-    );
-  }
-
-  void _showAchievementDetail(String title, String desc, bool unlocked, Color color) {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: color.withOpacity(0.12),
-                ),
-                child: Icon(Icons.emoji_events, color: color, size: 20),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                ),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                desc,
-                style: const TextStyle(fontSize: 12.5, color: _text, height: 1.4),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Icon(
-                    unlocked ? Icons.check_circle_rounded : Icons.lock_outline_rounded,
-                    color: unlocked ? Colors.green : _muted,
-                    size: 18,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    unlocked ? "Status: Unlocked & Active" : "Status: Locked",
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: unlocked ? Colors.green : _muted,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('OK', style: TextStyle(color: _maroon, fontWeight: FontWeight.bold)),
-            ),
-          ],
-        );
-      },
-    );
-  }
 
   Widget _badgeCard() => _card(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          "DIGITAL CREDENTIAL",
+        Text(
+          "Clinician ID",
           style: TextStyle(
-            color: _muted,
-            fontSize: 9,
+            color: context.palette.secondary,
+            fontSize: 12,
             fontWeight: FontWeight.w800,
-            letterSpacing: 2.0,
+            letterSpacing: 0.4,
           ),
         ),
         const SizedBox(height: 14),
@@ -1140,30 +964,30 @@ class _ProfilePageState extends State<ProfilePage>
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: _gold.withOpacity(0.1),
+                color: context.palette.gold.withAlpha((255 * 0.1).round()),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.qr_code_2_rounded, color: _gold, size: 24),
+              child: Icon(Icons.qr_code_2_rounded, color: context.palette.gold, size: 24),
             ),
             const SizedBox(width: 14),
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     "Professional ID Badge",
                     style: TextStyle(
-                      color: _text,
+                      color: context.palette.ink,
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                   SizedBox(height: 2),
                   Text(
-                    "Generate a printable CR80 standard digital staff badge with verification QR code.",
+                    "Print a staff card with your profile details.",
                     style: TextStyle(
-                      color: _muted,
-                      fontSize: 11,
+                      color: context.palette.secondary,
+                      fontSize: 12,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
@@ -1188,7 +1012,7 @@ class _ProfilePageState extends State<ProfilePage>
               ),
             ),
             style: ElevatedButton.styleFrom(
-              backgroundColor: _maroon,
+              backgroundColor: context.palette.action,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
@@ -1201,6 +1025,7 @@ class _ProfilePageState extends State<ProfilePage>
   );
 
   Widget _signatureCard() {
+    final palette = context.palette;
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1208,13 +1033,13 @@ class _ProfilePageState extends State<ProfilePage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
+              Text(
                 "DIGITAL SIGNATURE",
                 style: TextStyle(
-                  color: _muted,
-                  fontSize: 9,
+                  color: palette.secondary,
+                  fontSize: 12,
                   fontWeight: FontWeight.w800,
-                  letterSpacing: 2.0,
+                  letterSpacing: 0.4,
                 ),
               ),
               if (_signaturePoints.isNotEmpty)
@@ -1223,12 +1048,12 @@ class _ProfilePageState extends State<ProfilePage>
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
-                      color: _maroon.withOpacity(0.08),
+                      color: palette.brand.withAlpha((255 * 0.08).round()),
                       borderRadius: BorderRadius.circular(6),
                     ),
-                    child: const Text(
+                    child: Text(
                       "Reset",
-                      style: TextStyle(color: _maroon, fontSize: 10, fontWeight: FontWeight.bold),
+                      style: TextStyle(color: palette.brand, fontSize: 12, fontWeight: FontWeight.bold),
                     ),
                   ),
                 ),
@@ -1240,14 +1065,14 @@ class _ProfilePageState extends State<ProfilePage>
               width: double.infinity,
               height: 80,
               decoration: BoxDecoration(
-                color: _bg,
+                color: palette.paper,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: _border, style: BorderStyle.solid),
+                border: Border.all(color: palette.line, style: BorderStyle.solid),
               ),
-              child: const Center(
+              child: Center(
                 child: Text(
                   "No signature captured yet.",
-                  style: TextStyle(color: _muted, fontSize: 12, fontWeight: FontWeight.w500),
+                  style: TextStyle(color: palette.secondary, fontSize: 12, fontWeight: FontWeight.w500),
                 ),
               ),
             )
@@ -1256,14 +1081,14 @@ class _ProfilePageState extends State<ProfilePage>
               width: double.infinity,
               height: 80,
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: palette.surface,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: _border),
+                border: Border.all(color: palette.line),
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
                 child: CustomPaint(
-                  painter: _SignaturePreviewPainter(_signaturePoints),
+                  painter: _SignaturePreviewPainter(_signaturePoints, palette.brand),
                   size: Size.infinite,
                 ),
               ),
@@ -1284,7 +1109,7 @@ class _ProfilePageState extends State<ProfilePage>
                 ),
               ),
               style: ElevatedButton.styleFrom(
-                backgroundColor: _maroon,
+                backgroundColor: palette.action,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -1308,18 +1133,19 @@ class _ProfilePageState extends State<ProfilePage>
   );
 
   Widget _stat(String v, String l) => Expanded(child: Column(children: [
-    Text(v, style: const TextStyle(color: _maroon, fontSize: 24,
+    Text(v, style: TextStyle(color: context.palette.brand, fontSize: 24,
         fontWeight: FontWeight.w800)),
     const SizedBox(height: 4),
-    Text(l, style: const TextStyle(color: _muted, fontSize: 11,
+    Text(l, style: TextStyle(color: context.palette.secondary, fontSize: 12,
         fontWeight: FontWeight.w500)),
   ]));
 
   Widget _divider() => Container(
-      width: 1, height: 40, color: _border,
+      width: 1, height: 40, color: context.palette.line,
       margin: const EdgeInsets.symmetric(horizontal: 8));
 
   Widget _recentAnalyticsCard() {
+    final palette = context.palette;
     int lowRiskCount = _totalCases - _highRisk;
     int highRiskCount = _highRisk;
     
@@ -1327,23 +1153,23 @@ class _ProfilePageState extends State<ProfilePage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             "SCREENING RISK PROFILE",
             style: TextStyle(
-              color: _muted,
-              fontSize: 9,
+              color: palette.secondary,
+              fontSize: 12,
               fontWeight: FontWeight.w800,
-              letterSpacing: 2.0,
+              letterSpacing: 0.4,
             ),
           ),
           const SizedBox(height: 16),
           if (_totalCases == 0)
-            const Padding(
+            Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
               child: Center(
                 child: Text(
                   "Screen patients to view risk breakdown charts.",
-                  style: TextStyle(color: _muted, fontSize: 12, fontWeight: FontWeight.w500),
+                  style: TextStyle(color: palette.secondary, fontSize: 12, fontWeight: FontWeight.w500),
                 ),
               ),
             )
@@ -1360,25 +1186,25 @@ class _ProfilePageState extends State<ProfilePage>
                         centerSpaceRadius: 30,
                         sections: [
                           PieChartSectionData(
-                            color: _maroon,
+                            color: palette.brand,
                             value: highRiskCount.toDouble(),
                             title: '${((highRiskCount / _totalCases) * 100).toStringAsFixed(0)}%',
                             radius: 24,
-                            titleStyle: const TextStyle(
-                              fontSize: 10,
+                            titleStyle: TextStyle(
+                              fontSize: 12,
                               fontWeight: FontWeight.bold,
-                              color: Colors.white,
+                              color: palette.onAccent,
                             ),
                           ),
                           PieChartSectionData(
-                            color: _gold,
+                            color: palette.gold,
                             value: lowRiskCount.toDouble(),
                             title: '${((lowRiskCount / _totalCases) * 100).toStringAsFixed(0)}%',
                             radius: 24,
-                            titleStyle: const TextStyle(
-                              fontSize: 10,
+                            titleStyle: TextStyle(
+                              fontSize: 12,
                               fontWeight: FontWeight.bold,
-                              color: Colors.white,
+                              color: palette.onAccent,
                             ),
                           ),
                         ],
@@ -1392,14 +1218,14 @@ class _ProfilePageState extends State<ProfilePage>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _chartLegend(_maroon, "High Risk", "$highRiskCount cases"),
+                      _chartLegend(palette.brand, "High Risk", "$highRiskCount cases"),
                       const SizedBox(height: 10),
-                      _chartLegend(_gold, "Low/Int. Risk", "$lowRiskCount cases"),
+                      _chartLegend(palette.gold, "Low/Int. Risk", "$lowRiskCount cases"),
                       const Divider(height: 20),
                       Text(
                         "Total Screenings: $_totalCases",
-                        style: const TextStyle(
-                          color: _text,
+                        style: TextStyle(
+                          color: palette.ink,
                           fontSize: 12,
                           fontWeight: FontWeight.bold,
                         ),
@@ -1429,46 +1255,47 @@ class _ProfilePageState extends State<ProfilePage>
         Expanded(
           child: Text(
             label,
-            style: const TextStyle(color: _muted, fontSize: 11, fontWeight: FontWeight.bold),
+            style: TextStyle(color: context.palette.secondary, fontSize: 12, fontWeight: FontWeight.bold),
           ),
         ),
         Text(
           value,
-          style: const TextStyle(color: _text, fontSize: 11, fontWeight: FontWeight.bold),
+          style: TextStyle(color: context.palette.ink, fontSize: 12, fontWeight: FontWeight.bold),
         ),
       ],
     );
   }
 
   Widget _recentActivityCard() {
+    final palette = context.palette;
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             "RECENT SCREENINGS",
             style: TextStyle(
-              color: _muted,
-              fontSize: 9,
+              color: palette.secondary,
+              fontSize: 12,
               fontWeight: FontWeight.w800,
-              letterSpacing: 2.0,
+              letterSpacing: 0.4,
             ),
           ),
           const SizedBox(height: 16),
           if (_loadingRecent)
-            const Center(
+            Center(
               child: Padding(
                 padding: EdgeInsets.symmetric(vertical: 20),
-                child: CircularProgressIndicator(color: _maroon, strokeWidth: 2),
+                child: EqualizerBars(color: palette.brand, semanticsLabel: 'Loading activity'),
               ),
             )
           else if (_recentCases.isEmpty)
-            const Padding(
+            Padding(
               padding: EdgeInsets.symmetric(vertical: 16),
               child: Center(
                 child: Text(
                   "No patient cases screened yet.",
-                  style: TextStyle(color: _muted, fontSize: 12, fontWeight: FontWeight.w500),
+                  style: TextStyle(color: palette.secondary, fontSize: 12, fontWeight: FontWeight.w500),
                 ),
               ),
             )
@@ -1495,18 +1322,18 @@ class _ProfilePageState extends State<ProfilePage>
                 }
 
                 final isHigh = riskCategory.toUpperCase().contains('HIGH');
-                final badgeColor = isHigh ? const Color(0xFFFEE2E2) : const Color(0xFFFEF3C7);
-                final textColor = isHigh ? const Color(0xFF991B1B) : const Color(0xFF92400E);
+                final badgeColor = isHigh ? palette.tone(const Color(0xFFFEE2E2), palette.highSurface) : palette.tone(const Color(0xFFFEF3C7), palette.intermediateSurface);
+                final textColor = isHigh ? palette.tone(const Color(0xFF991B1B), palette.high) : palette.tone(const Color(0xFF92400E), palette.intermediate);
                 
                 return Row(
                   children: [
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                       decoration: BoxDecoration(
-                        color: _bg,
+                        color: palette.paper,
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Icon(Icons.badge_outlined, color: _maroon, size: 20),
+                      child: Icon(Icons.badge_outlined, color: palette.brand, size: 20),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -1515,8 +1342,8 @@ class _ProfilePageState extends State<ProfilePage>
                         children: [
                           Text(
                             patientName,
-                            style: const TextStyle(
-                              color: _text,
+                            style: TextStyle(
+                              color: palette.ink,
                               fontSize: 13,
                               fontWeight: FontWeight.bold,
                             ),
@@ -1524,9 +1351,9 @@ class _ProfilePageState extends State<ProfilePage>
                           const SizedBox(height: 2),
                           Text(
                             "ID: $patientId  •  $dateStr",
-                            style: const TextStyle(
-                              color: _muted,
-                              fontSize: 10,
+                            style: TextStyle(
+                              color: palette.secondary,
+                              fontSize: 12,
                               fontWeight: FontWeight.w500,
                             ),
                           ),
@@ -1546,7 +1373,7 @@ class _ProfilePageState extends State<ProfilePage>
                             riskCategory.toUpperCase(),
                             style: TextStyle(
                               color: textColor,
-                              fontSize: 8,
+                              fontSize: 12,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 0.5,
                             ),
@@ -1555,9 +1382,9 @@ class _ProfilePageState extends State<ProfilePage>
                         const SizedBox(height: 4),
                         Text(
                           "Score: $riskScore",
-                          style: const TextStyle(
-                            color: _text,
-                            fontSize: 11,
+                          style: TextStyle(
+                            color: palette.ink,
+                            fontSize: 12,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -1577,13 +1404,13 @@ class _ProfilePageState extends State<ProfilePage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             "DEVICE SECURITY & SYNCHRONIZATION",
             style: TextStyle(
-              color: _muted,
-              fontSize: 9,
+              color: context.palette.secondary,
+              fontSize: 12,
               fontWeight: FontWeight.w800,
-              letterSpacing: 2.0,
+              letterSpacing: 0.4,
             ),
           ),
           const SizedBox(height: 16),
@@ -1620,7 +1447,7 @@ class _ProfilePageState extends State<ProfilePage>
   }) {
     return Row(
       children: [
-        Icon(icon, color: isActive ? _maroon : _muted, size: 20),
+        Icon(icon, color: isActive ? context.palette.brand : context.palette.secondary, size: 20),
         const SizedBox(width: 14),
         Expanded(
           child: Column(
@@ -1628,9 +1455,9 @@ class _ProfilePageState extends State<ProfilePage>
             children: [
               Text(
                 label,
-                style: const TextStyle(
-                  color: _muted,
-                  fontSize: 10,
+                style: TextStyle(
+                  color: context.palette.secondary,
+                  fontSize: 12,
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -1638,7 +1465,7 @@ class _ProfilePageState extends State<ProfilePage>
               Text(
                 value,
                 style: TextStyle(
-                  color: isActive ? _text : _muted,
+                  color: isActive ? context.palette.ink : context.palette.secondary,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
@@ -1659,13 +1486,14 @@ class _ProfilePageState extends State<ProfilePage>
   }
 
   Widget _pwSection() {
+    final palette = context.palette;
     return _card(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-        const Row(children: [
-          Icon(Icons.lock_outline_rounded, size: 18, color: _maroon),
+        Row(children: [
+          Icon(Icons.lock_outline_rounded, size: 18, color: palette.brand),
           SizedBox(width: 10),
           Text('Change Password',
-              style: TextStyle(color: _text, fontSize: 14,
+              style: TextStyle(color: palette.ink, fontSize: 14,
                   fontWeight: FontWeight.w700)),
         ]),
         GestureDetector(
@@ -1673,11 +1501,11 @@ class _ProfilePageState extends State<ProfilePage>
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
-              color: _maroon.withOpacity(0.08),
+              color: palette.brand.withAlpha((255 * 0.08).round()),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Text(_showPwForm ? 'Cancel' : 'Change',
-                style: const TextStyle(color: _maroon, fontSize: 12,
+                style: TextStyle(color: palette.brand, fontSize: 12,
                     fontWeight: FontWeight.w600)),
           ),
         ),
@@ -1696,7 +1524,7 @@ class _ProfilePageState extends State<ProfilePage>
         SizedBox(
           width: double.infinity, height: 48,
           child: Material(
-            color: _maroon,
+            color: palette.action,
             borderRadius: BorderRadius.circular(12),
             child: InkWell(
               onTap: _changingPw ? null : _changePassword,
@@ -1704,8 +1532,7 @@ class _ProfilePageState extends State<ProfilePage>
               child: Center(
                 child: _changingPw
                     ? const SizedBox(width: 20, height: 20,
-                        child: CircularProgressIndicator(
-                            color: Colors.white, strokeWidth: 2))
+                        child: EqualizerBars(color: Colors.white, semanticsLabel: 'Updating password'))
                     : const Text('Update Password',
                         style: TextStyle(color: Colors.white, fontSize: 14,
                             fontWeight: FontWeight.w600)),
@@ -1720,19 +1547,19 @@ class _ProfilePageState extends State<ProfilePage>
   Widget _pwField(String label, TextEditingController ctrl, bool obscure,
       VoidCallback toggle) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(label, style: const TextStyle(color: _muted, fontSize: 11.5,
+      Text(label, style: TextStyle(color: context.palette.secondary, fontSize: 12,
           fontWeight: FontWeight.w600)),
       const SizedBox(height: 6),
       Container(
         decoration: BoxDecoration(
-          color: const Color(0xFFF7F3F0),
+          color: context.palette.field,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: _border),
+          border: Border.all(color: context.palette.line),
         ),
         child: TextField(
           controller: ctrl,
           obscureText: obscure,
-          style: const TextStyle(color: _text, fontSize: 14),
+          style: TextStyle(color: context.palette.ink, fontSize: 14),
           decoration: InputDecoration(
             border: InputBorder.none,
             contentPadding:
@@ -1740,7 +1567,7 @@ class _ProfilePageState extends State<ProfilePage>
             suffixIcon: IconButton(
               icon: Icon(
                 obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                color: _muted, size: 18),
+                color: context.palette.secondary, size: 18),
               onPressed: toggle,
             ),
           ),
@@ -1752,15 +1579,15 @@ class _ProfilePageState extends State<ProfilePage>
   Widget _pwSuccessBanner() => Container(
     padding: const EdgeInsets.all(16),
     decoration: BoxDecoration(
-      color: const Color(0xFFE8F5E9),
+      color: context.palette.lowSurface,
       borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: const Color(0xFF2E7D32).withOpacity(0.3)),
+      border: Border.all(color: context.palette.low.withAlpha((255 * 0.3).round())),
     ),
-    child: const Row(children: [
-      Icon(Icons.check_circle_rounded, color: Color(0xFF2E7D32), size: 22),
+    child: Row(children: [
+      Icon(Icons.check_circle_rounded, color: context.palette.tone(const Color(0xFF2E7D32), context.palette.low), size: 22),
       SizedBox(width: 10),
-      Expanded(child: Text('Password updated successfully!',
-          style: TextStyle(color: Color(0xFF2E7D32), fontWeight: FontWeight.w600,
+      Expanded(child: Text('Password updated.',
+          style: TextStyle(color: context.palette.tone(const Color(0xFF2E7D32), context.palette.low), fontWeight: FontWeight.w600,
               fontSize: 13))),
     ]),
   );
@@ -1770,14 +1597,14 @@ class _ProfilePageState extends State<ProfilePage>
     child: OutlinedButton.icon(
       onPressed: () {
         Session.instance.clear();
-        Navigator.pushReplacementNamed(context, '/login');
+        Navigator.pushNamedAndRemoveUntil(context, '/login', (_) => false);
       },
-      icon: const Icon(Icons.logout_rounded, color: _maroon, size: 18),
-      label: const Text('Sign Out',
-          style: TextStyle(color: _maroon, fontSize: 15,
+      icon: Icon(Icons.logout_rounded, color: context.palette.brand, size: 18),
+      label: Text('Sign Out',
+          style: TextStyle(color: context.palette.brand, fontSize: 15,
               fontWeight: FontWeight.w600)),
       style: OutlinedButton.styleFrom(
-        side: const BorderSide(color: _maroon, width: 1.5),
+        side: BorderSide(color: context.palette.brand, width: 1.5),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
     ),
@@ -1785,26 +1612,20 @@ class _ProfilePageState extends State<ProfilePage>
 
   Widget _card({required Widget child}) => Container(
     padding: const EdgeInsets.all(20),
-    decoration: BoxDecoration(
-      color: _surface,
-      borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: _border),
-      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04),
-          blurRadius: 14, offset: const Offset(0, 4))],
-    ),
+    decoration: context.palette.panel,
     child: child,
   );
 
   Future<void> _showLicenseDialog() async {
     final ctrl = TextEditingController(text: _licenseNo);
-    showDialog(
+    showClinicalDialog(
       context: context,
       builder: (context) {
         return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.verified_user_outlined, color: _maroon),
+              Icon(Icons.verified_user_outlined, color: context.palette.brand),
               SizedBox(width: 10),
               Text('Dental Council Credentials', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             ],
@@ -1813,18 +1634,18 @@ class _ProfilePageState extends State<ProfilePage>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Verify your professional license number issued by the Dental Council of India (DCI) or your local regulatory authority.',
-                style: TextStyle(fontSize: 12, color: _muted),
+              Text(
+                'Enter the registration number issued by your dental council.',
+                style: TextStyle(fontSize: 12, color: context.palette.secondary),
               ),
               const SizedBox(height: 16),
-              const Text('License Registration No.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _maroon)),
+              Text('License Registration No.', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: context.palette.brand)),
               const SizedBox(height: 6),
               Container(
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF7F3F0),
+                  color: context.palette.field,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: _border),
+                  border: Border.all(color: context.palette.line),
                 ),
                 child: TextField(
                   controller: ctrl,
@@ -1839,12 +1660,12 @@ class _ProfilePageState extends State<ProfilePage>
               const SizedBox(height: 16),
               Row(
                 children: [
-                  const Icon(Icons.verified, color: Colors.blue, size: 16),
+                  Icon(Icons.badge_outlined, color: context.palette.secondary, size: 16),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      'Verified by Saveetha Dental College registry on ${DateTime.now().day}/${DateTime.now().month}/${DateTime.now().year}.',
-                      style: const TextStyle(fontSize: 10, color: _muted, fontWeight: FontWeight.bold),
+                      'This number is entered by the clinician. It has not been checked against a registry.',
+                      style: TextStyle(fontSize: 12, color: context.palette.secondary, fontWeight: FontWeight.bold),
                     ),
                   ),
                 ],
@@ -1854,7 +1675,7 @@ class _ProfilePageState extends State<ProfilePage>
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel', style: TextStyle(color: _muted)),
+              child: Text('Cancel', style: TextStyle(color: context.palette.secondary)),
             ),
             ElevatedButton(
               onPressed: () async {
@@ -1868,14 +1689,14 @@ class _ProfilePageState extends State<ProfilePage>
                     _licenseNo = text;
                   });
                   navigator.pop();
-                  _snack('Registration credentials updated!');
+                  _snack('Registration number saved.');
                   _loadStats();
                 } else {
                   _snack('Registration number cannot be empty.');
                 }
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor: _maroon,
+                backgroundColor: context.palette.action,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
               child: const Text('Update', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
@@ -1888,7 +1709,7 @@ class _ProfilePageState extends State<ProfilePage>
 
   Future<void> _showSignatureCanvasDialog() async {
     final List<Offset?> drawPoints = [];
-    showDialog(
+    showClinicalDialog(
       context: context,
       barrierDismissible: false,
       builder: (context) {
@@ -1896,9 +1717,9 @@ class _ProfilePageState extends State<ProfilePage>
           builder: (context, setDialogState) {
             return AlertDialog(
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-              title: const Row(
+              title: Row(
                 children: [
-                  Icon(Icons.border_color_rounded, color: _maroon),
+                  Icon(Icons.border_color_rounded, color: context.palette.brand),
                   SizedBox(width: 10),
                   Text('Capture Signature', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                 ],
@@ -1907,18 +1728,18 @@ class _ProfilePageState extends State<ProfilePage>
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'Draw your signature inside the box below using your finger or stylus.',
-                    style: TextStyle(fontSize: 12, color: _muted),
+                    style: TextStyle(fontSize: 12, color: context.palette.secondary),
                   ),
                   const SizedBox(height: 14),
                   Container(
                     width: double.maxFinite,
                     height: 180,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFBF8F5),
+                      color: context.palette.tone(const Color(0xFFFBF8F5), context.palette.field),
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: _border),
+                      border: Border.all(color: context.palette.line),
                     ),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(16),
@@ -1941,7 +1762,7 @@ class _ProfilePageState extends State<ProfilePage>
                             });
                           },
                           child: CustomPaint(
-                            painter: _CanvasPainter(drawPoints),
+                            painter: _CanvasPainter(drawPoints, context.palette.brand),
                             size: Size.infinite,
                           ),
                         ),
@@ -1955,7 +1776,7 @@ class _ProfilePageState extends State<ProfilePage>
                   onPressed: () {
                     Navigator.pop(context);
                   },
-                  child: const Text('Cancel', style: TextStyle(color: _muted)),
+                  child: Text('Cancel', style: TextStyle(color: context.palette.secondary)),
                 ),
                 TextButton(
                   onPressed: () {
@@ -1963,7 +1784,7 @@ class _ProfilePageState extends State<ProfilePage>
                       drawPoints.clear();
                     });
                   },
-                  child: const Text('Clear', style: TextStyle(color: _maroon, fontWeight: FontWeight.bold)),
+                  child: Text('Clear', style: TextStyle(color: context.palette.brand, fontWeight: FontWeight.bold)),
                 ),
                 ElevatedButton(
                   onPressed: () async {
@@ -1994,7 +1815,7 @@ class _ProfilePageState extends State<ProfilePage>
                     _snack('Digital signature saved successfully!');
                   },
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: _maroon,
+                    backgroundColor: context.palette.action,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),
                   child: const Text('Save Signature', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
@@ -2020,7 +1841,8 @@ class _ProfilePageState extends State<ProfilePage>
 
 class _SignaturePreviewPainter extends CustomPainter {
   final List<Offset?> points;
-  _SignaturePreviewPainter(this.points);
+  final Color ink;
+  _SignaturePreviewPainter(this.points, this.ink);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2060,7 +1882,7 @@ class _SignaturePreviewPainter extends CustomPainter {
     if (scale > 3.0) scale = 3.0;
 
     final paint = Paint()
-      ..color = const Color(0xFF7B1E3A)
+      ..color = ink
       ..strokeCap = StrokeCap.round
       ..strokeWidth = 2.5;
 
@@ -2082,12 +1904,13 @@ class _SignaturePreviewPainter extends CustomPainter {
 
 class _CanvasPainter extends CustomPainter {
   final List<Offset?> points;
-  _CanvasPainter(this.points);
+  final Color ink;
+  _CanvasPainter(this.points, this.ink);
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = const Color(0xFF7B1E3A)
+      ..color = ink
       ..strokeCap = StrokeCap.round
       ..strokeWidth = 3.0;
 

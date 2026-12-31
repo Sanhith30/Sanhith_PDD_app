@@ -43,3 +43,22 @@ class AppSetting(Base):
     __tablename__ = "app_settings"
     key = Column(String, primary_key=True, index=True)
     value = Column(String, nullable=False)
+
+
+class AccountSecurity(Base):
+    """Additive table so existing clinician records require no column migration."""
+    __tablename__ = "account_security"
+    clinician_id = Column(Integer, primary_key=True, autoincrement=False)
+    revision = Column(Integer, nullable=False, default=0)
+    previous = Column(String)
+    earlier = Column(String)
+    reset_digest = Column(String)
+    reset_expires = Column(BigInteger)
+    attempts = Column(Integer, nullable=False, default=0)
+
+
+class RequestLimit(Base):
+    __tablename__ = "request_limits"
+    scope = Column(String(64), primary_key=True)
+    expires = Column(BigInteger, nullable=False, index=True)
+    hits = Column(Integer, nullable=False)

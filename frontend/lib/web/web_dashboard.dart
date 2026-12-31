@@ -1,6 +1,7 @@
+import 'dart:math' as math;
+import '../dashboard_panels.dart';
+import '../design.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
-import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../db/local_db.dart';
 import '../db/session.dart';
@@ -13,18 +14,10 @@ class WebDashboardPage extends StatefulWidget {
 }
 
 class _WebDashboardPageState extends State<WebDashboardPage> {
-  List<Map<String, dynamic>> _uniquePatients = [];
-  bool _loading = true;
-  String _searchQuery = "";
-  String _riskFilter = "All";
-
-  static const Color _primary   = Color(0xFF7B1E3A);
-  static const Color _accent    = Color(0xFFC9A84C);
-  static const Color _bg        = Color(0xFFFAF7F4);
-  static const Color _surface   = Color(0xFFFFFFFF);
-  static const Color _text      = Color(0xFF1E0A10);
-  static const Color _muted     = Color(0xFF9E8A8F);
-  static const Color _border    = Color(0xFFE8DDD8);
+  PatientOverview? _overview;
+  bool _loadFailed = false;
+  int _loadId = 0;
+  PatientFilter _riskFilter = PatientFilter.all;
 
   List<Map<String, dynamic>> _activeNotifications = [];
 
@@ -35,22 +28,29 @@ class _WebDashboardPageState extends State<WebDashboardPage> {
   }
 
   Future<void> _loadCases() async {
+    final id = ++_loadId;
+    if (_loadFailed && mounted) setState(() => _loadFailed = false);
     final prefs = await SharedPreferences.getInstance();
-    final cases = await LocalDb.instance.getCases(Session.instance.doctorId);
-    final dismissedList = prefs.getStringList('pref_dismissed_notifications') ?? [];
-
-    final Map<String, Map<String, dynamic>> uniqueMap = {};
-    for (var c in cases) {
-      final pid = c['patient_id']?.toString() ?? 'unknown';
-      if (!uniqueMap.containsKey(pid)) {
-        uniqueMap[pid] = c;
+    final List<Map<String, dynamic>> cases;
+    try {
+      cases = await LocalDb.instance.getCases(
+        Session.instance.doctorId,
+        reportFailure: true,
+      );
+    } on FormatException {
+      if (mounted && id == _loadId) {
+        setState(() => _loadFailed = true);
       }
+      return;
     }
-    final uniquePatients = uniqueMap.values.toList();
+    if (!mounted || id != _loadId) return;
+    final dismissedList =
+        prefs.getStringList('pref_dismissed_notifications') ?? [];
 
+    final overview = PatientOverview(cases);
     // Notifications
     final List<Map<String, dynamic>> notifications = [];
-    for (final c in uniquePatients) {
+    for (final c in overview.patients) {
       final risk = (c['risk_category'] ?? '').toString();
       final caseId = c['id']?.toString() ?? '';
       final patientName = c['patient_name'] ?? 'Anonymous';
@@ -59,11 +59,7 @@ class _WebDashboardPageState extends State<WebDashboardPage> {
       if (risk.toUpperCase().contains('HIGH') && !dismissedList.contains(key)) {
         notifications.add({
           'key': key,
-          'type': 'high_risk',
-          'title': 'Urgent: High Risk Case',
-          'body': 'Biopsy recommendation and follow-up needed for $patientName.',
-          'icon': Icons.warning_rounded,
-          'color': Colors.red,
+          'body': 'Review the assessment for $patientName.',
           'caseId': c['id'],
         });
       }
@@ -71,9 +67,8 @@ class _WebDashboardPageState extends State<WebDashboardPage> {
 
     if (mounted) {
       setState(() {
-        _uniquePatients = uniquePatients;
+        _overview = overview;
         _activeNotifications = notifications;
-        _loading = false;
       });
     }
   }
@@ -83,335 +78,410 @@ class _WebDashboardPageState extends State<WebDashboardPage> {
     final list = prefs.getStringList('pref_dismissed_notifications') ?? [];
     list.add(key);
     await prefs.setStringList('pref_dismissed_notifications', list);
+    if (!mounted) return;
     setState(() {
       _activeNotifications.removeWhere((item) => item['key'] == key);
     });
   }
 
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _open(String route, {Object? arguments}) async {
+    await Navigator.pushNamed(context, route, arguments: arguments);
+    if (mounted) await _loadCases();
+  }
+
+  void _clear() {
+    _search.clear();
+    setState(() => _riskFilter = PatientFilter.all);
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator(color: _primary));
-    }
-
-    // Stats
-    final totalCases = _uniquePatients.length;
-    final highRisk = _uniquePatients.where((c) => (c['risk_category'] ?? '').toString().toUpperCase().contains('HIGH')).length;
-    final intRisk = _uniquePatients.where((c) => (c['risk_category'] ?? '').toString().toUpperCase().contains('INTERMEDIATE') || (c['risk_category'] ?? '').toString().toUpperCase().contains('MODERATE')).length;
-    final lowRisk = totalCases - highRisk - intRisk;
-
-    // Filters & Search
-    final filteredPatients = _uniquePatients.where((c) {
-      final name = (c['patient_name'] ?? '').toString().toLowerCase();
-      final pid = (c['patient_id'] ?? '').toString().toLowerCase();
-      final matchesSearch = name.contains(_searchQuery.toLowerCase()) || pid.contains(_searchQuery.toLowerCase());
-      
-      if (_riskFilter == "All") return matchesSearch;
-      final category = (c['risk_category'] ?? '').toString().toUpperCase();
-      if (_riskFilter == "High") return matchesSearch && category.contains("HIGH");
-      if (_riskFilter == "Intermediate") return matchesSearch && (category.contains("INTERMEDIATE") || category.contains("MODERATE"));
-      if (_riskFilter == "Low") return matchesSearch && category.contains("LOW");
-      return matchesSearch;
-    }).toList();
-
-    return Padding(
-      padding: const EdgeInsets.all(40.0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header
-          _buildHeader(),
-          const SizedBox(height: 32),
-
-          // Stat Cards
-          Row(
-            children: [
-              _buildStatCard('Total Patients', totalCases.toString(), Icons.people_outline_rounded, _primary),
-              const SizedBox(width: 24),
-              _buildStatCard('High Risk Alerts', highRisk.toString(), Icons.error_outline_rounded, Colors.red),
-              const SizedBox(width: 24),
-              _buildStatCard('Intermediate Cases', intRisk.toString(), Icons.warning_amber_rounded, Colors.orange),
-              const SizedBox(width: 24),
-              _buildStatCard('Low Risk Cases', lowRisk.toString(), Icons.check_circle_outline_rounded, Colors.green),
-            ],
-          ),
-          const SizedBox(height: 32),
-
-          // Notifications Section if any
-          if (_activeNotifications.isNotEmpty) ...[
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: _activeNotifications.map((n) => _buildNotificationBanner(n)).toList(),
+    final palette = context.palette;
+    final query = _search.text.trim().toLowerCase();
+    final filteredPatients =
+        _overview?.patients.where((c) {
+          if (!_riskFilter.includes(c)) return false;
+          return query.isEmpty ||
+              (c['patient_name'] ?? '').toString().toLowerCase().contains(
+                query,
+              ) ||
+              (c['patient_id'] ?? '').toString().toLowerCase().contains(query);
+        }).toList() ??
+        [];
+    final filtered = query.isNotEmpty || _riskFilter != PatientFilter.all;
+    final window = MediaQuery.sizeOf(context);
+    final sidebar = window.width >= 1140 && window.height >= 560;
+    return LayoutBuilder(
+      builder: (context, size) {
+        final compact = size.maxWidth < 720;
+        final inset = math.max(
+          compact ? 16.0 : 32.0,
+          (size.maxWidth - 1240) / 2,
+        );
+        final searchBar = TextField(
+          controller: _search,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            labelText: 'Search by name or patient ID',
+            labelStyle: TextStyle(fontSize: 14, color: palette.secondary),
+            fillColor: palette.surface,
+            filled: true,
+            prefixIcon: const Icon(Icons.search, size: 21),
+            suffixIcon: _search.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Clear search',
+                    onPressed: () => setState(_search.clear),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: Sentry.radius,
+              borderSide: BorderSide(color: palette.line),
             ),
-            const SizedBox(height: 24),
-          ],
-
-          // Search and Filters
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: _surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: _border),
-                  ),
-                  child: TextField(
-                    onChanged: (val) => setState(() => _searchQuery = val),
-                    style: const TextStyle(fontSize: 14),
-                    decoration: InputDecoration(
-                      hintText: 'Search patients by name or ID...',
-                      hintStyle: TextStyle(color: _muted.withOpacity(0.55)),
-                      prefixIcon: const Icon(Icons.search_rounded, color: _muted),
-                      border: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            border: const OutlineInputBorder(borderRadius: Sentry.radius),
+          ),
+        );
+        final heading = DashboardListHeading(
+          title: 'Patient overview',
+          filter: _riskFilter,
+          clear: () => setState(() => _riskFilter = PatientFilter.all),
+          action: compact ? null : SizedBox(width: 330, child: searchBar),
+        );
+        return CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(inset, compact ? 22 : 32, inset, 16),
+              sliver: SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: Text(
+                              sidebar ? 'Dashboard' : 'Saveetha Oral Sentry',
+                              style: TextStyle(
+                                fontSize: sidebar ? 28 : 22,
+                                fontWeight: FontWeight.w700,
+                                color: sidebar ? palette.ink : palette.brand,
+                                letterSpacing: -.65,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (sidebar) ...[
+                          Icon(
+                            Icons.calendar_today_outlined,
+                            size: 16,
+                            color: palette.secondary,
+                          ),
+                          const SizedBox(width: 9),
+                          Text(
+                            MaterialLocalizations.of(
+                              context,
+                            ).formatMediumDate(DateTime.now()),
+                            style: TextStyle(
+                              color: palette.secondary,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                        ],
+                        IconButton(
+                          tooltip: 'Refresh dashboard',
+                          onPressed: _loadCases,
+                          icon: const Icon(Icons.refresh_rounded, size: 22),
+                          color: palette.secondary,
+                        ),
+                        const SizedBox(width: 10),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: palette.gold.withValues(alpha: .65),
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(3),
+                            child: SizedBox.square(
+                              dimension: 36,
+                              child: ClipOval(
+                                child: DashboardInitials(
+                                  Session.instance.displayName,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
+                    Text(
+                      clinicianGreeting(Session.instance.displayName),
+                      style: TextStyle(fontSize: 15, color: palette.secondary),
+                    ),
+                    SizedBox(height: compact ? 16 : 24),
+                    if (!_loadFailed)
+                      DashboardPanels(
+                        overview: _overview,
+                        selected: _riskFilter,
+                        onFilter: (filter) =>
+                            setState(() => _riskFilter = filter),
+                        onNewCase: () => _open('/new_case'),
+                      ),
+                    const SizedBox(height: 24),
+                    if (!_loadFailed && _activeNotifications.isNotEmpty)
+                      _buildAlerts(),
+                    heading,
+                    if (compact) ...[const SizedBox(height: 14), searchBar],
+                  ],
                 ),
               ),
-              const SizedBox(width: 20),
-              _buildFilterChip('All'),
-              const SizedBox(width: 10),
-              _buildFilterChip('High'),
-              const SizedBox(width: 10),
-              _buildFilterChip('Intermediate'),
-              const SizedBox(width: 10),
-              _buildFilterChip('Low'),
-            ],
-          ),
-          const SizedBox(height: 24),
-
-          // Patients List / Table
-          Expanded(
-            child: filteredPatients.isEmpty
-                ? _buildEmptyState()
-                : Container(
-                    decoration: BoxDecoration(
-                      color: _surface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: _border),
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: ListView.separated(
+            ),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(inset, 0, inset, 28),
+              sliver: DecoratedSliver(
+                decoration: palette.panel,
+                sliver: _loadFailed
+                    ? SliverToBoxAdapter(
+                        child: DashboardRetry(retry: _loadCases),
+                      )
+                    : _overview == null
+                    ? SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.all(30),
+                          child: Center(
+                            child: EqualizerBars(
+                              color: palette.brand,
+                              semanticsLabel: 'Loading patients',
+                            ),
+                          ),
+                        ),
+                      )
+                    : filteredPatients.isEmpty
+                    ? SliverToBoxAdapter(
+                        child: DashboardEmpty(
+                          filtered: filtered,
+                          clear: _clear,
+                        ),
+                      )
+                    : SliverList.separated(
                         itemCount: filteredPatients.length,
-                        separatorBuilder: (context, index) => const Divider(height: 1, color: _border),
-                        itemBuilder: (context, index) {
-                          final patient = filteredPatients[index];
-                          return _buildPatientRow(patient);
-                        },
+                        separatorBuilder: (_, i) => Divider(
+                          height: 1,
+                          indent: 18,
+                          endIndent: 18,
+                          color: palette.line,
+                        ),
+                        itemBuilder: (rowContext, i) => PressSurface(
+                          scale: .994,
+                          lift: 1,
+                          child: _buildPatientRow(
+                            rowContext,
+                            filteredPatients[i],
+                            compact,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHeader() {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Clinician Dashboard',
-              style: TextStyle(color: _text, fontSize: 32, fontWeight: FontWeight.bold, letterSpacing: 0.5),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Welcome, ${Session.instance.displayName}. Monitor and assess patient diagnostic cases.',
-              style: const TextStyle(color: _muted, fontSize: 14.5),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildStatCard(String title, String val, IconData icon, Color color) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.all(28),
-        decoration: BoxDecoration(
-          color: _surface,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: _border),
-          boxShadow: [
-            BoxShadow(color: _primary.withOpacity(0.02), blurRadius: 16, offset: const Offset(0, 4)),
-          ],
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(color: color.withOpacity(0.08), borderRadius: BorderRadius.circular(14)),
-              child: Icon(icon, color: color, size: 28),
-            ),
-            const SizedBox(width: 20),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(val, style: const TextStyle(color: _text, fontSize: 26, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 4),
-                Text(title, style: const TextStyle(color: _muted, fontSize: 12.5, fontWeight: FontWeight.w500)),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildNotificationBanner(Map<String, dynamic> n) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-      decoration: BoxDecoration(
-        color: (n['color'] as Color).withOpacity(0.06),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: (n['color'] as Color).withOpacity(0.2)),
-      ),
-      child: Row(
-        children: [
-          Icon(n['icon'] as IconData, color: n['color'] as Color, size: 20),
-          const SizedBox(width: 14),
-          Expanded(
-            child: RichText(
-              text: TextSpan(
-                style: const TextStyle(color: _text, fontSize: 13.5),
-                children: [
-                  TextSpan(text: '${n['title']}: ', style: const TextStyle(fontWeight: FontWeight.bold)),
-                  TextSpan(text: n['body'] as String),
-                ],
               ),
             ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildAlerts() {
+    final palette = context.palette;
+    final count = _activeNotifications.length;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Material(
+        color: palette.tone(const Color(0xFFFDEEEE), palette.highSurface),
+        shape: RoundedRectangleBorder(
+          borderRadius: Sentry.radius,
+          side: BorderSide(
+            color: palette.tone(const Color(0xFFF5D6D6), palette.highSurface),
           ),
-          const SizedBox(width: 20),
-          if (n['caseId'] != null)
-            TextButton(
-              onPressed: () {
-                Navigator.pushNamed(context, '/case_detail', arguments: n['caseId']);
-              },
-              child: const Text('Review', style: TextStyle(color: _primary, fontWeight: FontWeight.bold)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ExpansionTile(
+          key: const PageStorageKey('dashboard-alerts'),
+          shape: const Border(),
+          collapsedShape: const Border(),
+          initiallyExpanded: count == 1,
+          leading: Icon(
+            Icons.notifications_active_outlined,
+            size: 21,
+            color: palette.high,
+          ),
+          title: Text(
+            count == 1 ? '1 high-risk alert' : '$count high-risk alerts',
+            style: TextStyle(
+              fontSize: 15,
+              color: palette.high,
+              fontWeight: FontWeight.w600,
             ),
-          IconButton(
-            onPressed: () => _dismissNotification(n['key'] as String),
-            icon: const Icon(Icons.close_rounded, size: 18, color: _muted),
           ),
-        ],
+          children: [
+            for (final n in _activeNotifications)
+              Row(
+                children: [
+                  Expanded(
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                        alignment: Alignment.centerLeft,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 10,
+                        ),
+                      ),
+                      onPressed: () =>
+                          _open('/case_detail', arguments: n['caseId']),
+                      child: Text(n['body'] as String),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Dismiss alert',
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    onPressed: () => _dismissNotification(n['key'] as String),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+              ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildFilterChip(String label) {
-    final bool selected = _riskFilter == label;
-    return ChoiceChip(
-      label: Text(label),
-      selected: selected,
-      onSelected: (val) {
-        if (val) {
-          setState(() => _riskFilter = label);
-        }
-      },
-      selectedColor: _primary,
-      backgroundColor: _surface,
-      labelStyle: TextStyle(
-        color: selected ? Colors.white : _muted,
-        fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-        fontSize: 13,
-      ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      side: BorderSide(color: selected ? _primary : _border),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-    );
-  }
-
-  Widget _buildPatientRow(Map<String, dynamic> patient) {
-    final riskCategory = (patient['risk_category'] ?? 'Pending').toString();
-    final double riskScore = double.tryParse(patient['risk_score']?.toString() ?? '') ?? 0.0;
-    
-    Color riskColor = _muted;
-    if (riskCategory.toUpperCase().contains('HIGH')) {
-      riskColor = Colors.red;
-    } else if (riskCategory.toUpperCase().contains('INTERMEDIATE') || riskCategory.toUpperCase().contains('MODERATE')) {
-      riskColor = Colors.orange;
-    } else if (riskCategory.toUpperCase().contains('LOW')) {
-      riskColor = Colors.green;
-    }
-
-    return ListTile(
-      onTap: () {
-        Navigator.pushNamed(context, '/case_detail', arguments: patient['id']);
-      },
-      contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-      leading: Container(
-        width: 48, height: 48,
-        decoration: BoxDecoration(
-          color: _bg,
-          shape: BoxShape.circle,
-          image: patient['patient_photo'] != null && patient['patient_photo'].toString().isNotEmpty
-              ? DecorationImage(
-                  image: NetworkImage(LocalDb.resolveUrl(patient['patient_photo'].toString())),
-                  fit: BoxFit.cover,
-                )
-              : null,
-        ),
-        child: patient['patient_photo'] == null || patient['patient_photo'].toString().isEmpty
-            ? const Icon(Icons.person_rounded, color: _muted)
-            : null,
-      ),
-      title: Text(
-        patient['patient_name'] ?? 'Anonymous Patient',
-        style: const TextStyle(color: _text, fontWeight: FontWeight.bold, fontSize: 15),
-      ),
-      subtitle: Padding(
-        padding: const EdgeInsets.only(top: 4.0),
-        child: Text(
-          'Patient ID: ${patient['patient_id']}',
-          style: const TextStyle(color: _muted, fontSize: 13),
-        ),
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            decoration: BoxDecoration(color: riskColor.withOpacity(0.08), borderRadius: BorderRadius.circular(8)),
-            child: Text(
-              riskCategory,
-              style: TextStyle(color: riskColor, fontWeight: FontWeight.bold, fontSize: 12.5),
-            ),
-          ),
-          const SizedBox(width: 20),
+  Widget _buildPatientRow(
+    BuildContext rowContext,
+    Map<String, dynamic> patient,
+    bool compact,
+  ) {
+    final palette = context.palette;
+    final name = patient['patient_name']?.toString() ?? 'Unknown patient';
+    final risk = patient['risk_category']?.toString() ?? 'Pending';
+    final score = double.tryParse(patient['risk_score']?.toString() ?? '');
+    final photo = patient['patient_photo']?.toString() ?? '';
+    final showScore = patient['status'] == 'Completed' && score != null;
+    final status = Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 14,
+      runSpacing: 4,
+      children: [
+        RiskLabel(risk),
+        if (showScore)
           Text(
-            '${riskScore.toStringAsFixed(1)}%',
-            style: const TextStyle(color: _text, fontWeight: FontWeight.bold, fontSize: 15),
+            '${score.toStringAsFixed(1)}%',
+            style: TextStyle(
+              fontSize: 15,
+              fontFeatures: [FontFeature.tabularFigures()],
+              color: palette.ink,
+              fontWeight: FontWeight.w600,
+            ),
           ),
-          const SizedBox(width: 20),
-          const Icon(Icons.chevron_right_rounded, color: _muted),
-        ],
-      ),
+      ],
     );
-  }
-
-  Widget _buildEmptyState() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFFF7F3F0)),
-            child: const Icon(Icons.medical_services_outlined, size: 48, color: _muted),
+    final stackStatus =
+        compact || MediaQuery.textScalerOf(context).scale(1) > 1.2;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: Sentry.radius,
+        hoverColor: palette.brand.withValues(alpha: .045),
+        onTap: () => _open(
+          '/case_detail',
+          arguments: CaseOpening.fromRow(rowContext, patient['id'] as int),
+        ),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 14 : 22,
+            vertical: compact ? 14 : 19,
           ),
-          const SizedBox(height: 20),
-          const Text('No diagnostic cases found', style: TextStyle(color: _text, fontSize: 16, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
-          const Text('Create a new case from the sidebar to get started.', style: TextStyle(color: _muted, fontSize: 13.5)),
-        ],
+          child: Row(
+            children: [
+              SizedBox.square(
+                dimension: compact ? 38 : 44,
+                child: ClipOval(
+                  child: photo.isEmpty
+                      ? DashboardInitials(name)
+                      : Image.network(
+                          LocalDb.resolveUrl(photo),
+                          fit: BoxFit.cover,
+                          loadingBuilder: (context, child, progress) =>
+                              progress == null
+                              ? child
+                              : const Center(
+                                  child: EqualizerBars(
+                                    width: 20,
+                                    semanticsLabel: 'Loading photo',
+                                  ),
+                                ),
+                          errorBuilder: (_, error, stackTrace) =>
+                              DashboardInitials(name),
+                        ),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      style: TextStyle(
+                        color: palette.ink,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Patient ID: ${patient['patient_id']}',
+                      style: TextStyle(color: palette.secondary, fontSize: 13),
+                    ),
+                    if (stackStatus) ...[const SizedBox(height: 8), status],
+                  ],
+                ),
+              ),
+              if (!stackStatus) ...[
+                if (patient['created_at'] is int)
+                  Expanded(
+                    child: Text(
+                      MaterialLocalizations.of(context).formatShortDate(
+                        DateTime.fromMillisecondsSinceEpoch(
+                          patient['created_at'] as int,
+                        ),
+                      ),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: palette.secondary, fontSize: 14),
+                    ),
+                  ),
+                Expanded(
+                  child: Align(alignment: Alignment.centerRight, child: status),
+                ),
+              ],
+              SizedBox(width: compact ? 4 : 22),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: palette.secondary,
+                size: 20,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

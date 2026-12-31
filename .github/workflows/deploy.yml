@@ -32,10 +32,18 @@ jobs:
         working-directory: ./frontend
         run: flutter pub get
 
+      - name: Run Flutter regression tests
+        working-directory: ./frontend
+        run: |
+          dart analyze --fatal-infos
+          flutter test --no-pub
+
       - name: Build Web
         working-directory: ./frontend
         run: |
           flutter build web --base-href "/Sanhith_PDD_app/" --release
+          sed -i 's|href="/"|href="/Sanhith_PDD_app/"|' build/web/404.html
+          python3 tool/check_web_release.py build/web /Sanhith_PDD_app/
 
       - name: Deploy to GitHub Pages
         uses: peaceiris/actions-gh-pages@v4

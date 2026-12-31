@@ -1,3 +1,7 @@
+import '../assessment_panels.dart';
+import '../design.dart';
+import '../case_report.dart';
+import '../db/session.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
@@ -8,17 +12,9 @@ import '../db/local_db.dart';
 class WebCaseDetailPage extends StatelessWidget {
   const WebCaseDetailPage({super.key});
 
-  static const Color _bg      = Color(0xFFFAF7F4);
-  static const Color _surface = Color(0xFFFFFFFF);
-  static const Color _maroon  = Color(0xFF7B1E3A);
-  static const Color _gold    = Color(0xFFC9A84C);
-  static const Color _muted   = Color(0xFF9E8A8F);
-  static const Color _border  = Color(0xFFE8DDD8);
-  static const Color _text    = Color(0xFF1E0A10);
-  static const Color _red     = Color(0xFFC62828);
 
-  Future<void> _exportPdfReport(Map<String, dynamic> c) async {
-    final doc = pw.Document();
+  Future<void> _exportPdfReport(Map<String, dynamic> c, {bool download = false}) async {
+    final doc = await createCaseReport();
     doc.addPage(
       pw.Page(
         pageFormat: PdfPageFormat.a4,
@@ -28,16 +24,15 @@ class WebCaseDetailPage extends StatelessWidget {
             child: pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
-                pw.Text('SAVEETHA DENTAL COLLEGE', style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
-                pw.Text('Oral Ulcer AI Diagnostic Report', style: pw.TextStyle(fontSize: 13)),
-                pw.Divider(thickness: 1),
+                reportHeading('Clinical assessment report'),
                 pw.SizedBox(height: 20),
                 pw.Text('Patient Name: ${c['patient_name'] ?? 'N/A'}'),
                 pw.Text('Patient UHID: ${c['patient_id'] ?? 'N/A'}'),
                 pw.Text('Assessing Clinician: ${c['doctor_name'] ?? 'N/A'}'),
                 pw.Text('Screened Date: ${DateTime.fromMillisecondsSinceEpoch(c['created_at'] as int? ?? 0).toLocal()}'),
                 pw.SizedBox(height: 20),
-                pw.Text('Clinical Analysis Findings:', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+                pw.Text('Clinical findings', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 15, color: const PdfColor.fromInt(0xFF641832))),
+                pw.SizedBox(height: 8),
                 pw.Text('Risk Level: ${(c['risk_category'] ?? 'PENDING').toString().toUpperCase()}'),
                 pw.Text('Risk Severity Index: ${double.tryParse(c['risk_score']?.toString() ?? '0')?.toStringAsFixed(1)}%'),
                 pw.Text('Biopsy Indication: ${c['biopsy_recommendation'] ?? 'N/A'}'),
@@ -48,28 +43,54 @@ class WebCaseDetailPage extends StatelessWidget {
       ),
     );
 
-    await Printing.layoutPdf(onLayout: (format) async => doc.save());
+    final bytes = await doc.save();
+    final name = 'Clinical_Report_${c['id']}.pdf';
+    if (download) {
+      await Printing.sharePdf(bytes: bytes, filename: name);
+    } else {
+      await Printing.layoutPdf(name: name, onLayout: (_) async => bytes);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final int caseId = ModalRoute.of(context)!.settings.arguments as int;
+    final palette = context.palette;
+    final int caseId = CaseOpening.idOf(context);
 
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: palette.paper,
       appBar: AppBar(
-        title: const Text('Clinical Assessment Report', style: TextStyle(color: _text, fontWeight: FontWeight.bold)),
-        backgroundColor: Colors.white,
-        elevation: 1,
-        iconTheme: const IconThemeData(color: _text),
+        title: Text('Clinical Assessment Report', style: TextStyle(color: palette.ink, fontWeight: FontWeight.bold)),
+        backgroundColor: palette.paper,
+        elevation: 0,
+        iconTheme: IconThemeData(color: palette.ink),
       ),
       body: FutureBuilder<Map<String, dynamic>?>(
         future: LocalDb.instance.getCase(caseId),
         builder: (context, snap) {
+          if (snap.connectionState == ConnectionState.done && !snap.hasData) {
+            return Center(child: TextButton(
+              onPressed: () => Navigator.maybePop(context),
+              child: const Text('Case unavailable. Go back'),
+            ));
+          }
           if (!snap.hasData) {
-            return const Center(child: CircularProgressIndicator(color: _maroon));
+            return Center(child: EqualizerBars(color: palette.brand, semanticsLabel: 'Loading case details'));
           }
           final c = snap.data!;
+          if (c['status'] == 'Pending Image Analysis' || c['risk_category'] == 'ERROR') {
+            final own = c['doctor_id']?.toString() == Session.instance.doctorId;
+            return Center(child: TextButton(
+              onPressed: () {
+                if (own) {
+                  Navigator.pushReplacementNamed(context, '/image_upload', arguments: caseId);
+                } else {
+                  Navigator.maybePop(context);
+                }
+              },
+              child: Text(own ? 'Resume image analysis' : 'Analysis pending. Go back'),
+            ));
+          }
 
           final String patId   = c['patient_id']?.toString()   ?? 'Unknown';
           final String patName = c['patient_name']?.toString() ?? '';
@@ -106,23 +127,23 @@ class WebCaseDetailPage extends StatelessWidget {
           Color riskColor, riskBg;
           IconData riskIcon;
           if (risk.toUpperCase().contains('HIGH')) {
-            riskColor = _red;
-            riskBg = const Color(0xFFFFEBEE);
+            riskColor = palette.high;
+            riskBg = palette.highSurface;
             riskIcon = Icons.warning_rounded;
           } else if (risk.toUpperCase().contains('INTERMEDIATE') || risk.toUpperCase().contains('MODERATE')) {
-            riskColor = Colors.orange;
-            riskBg = const Color(0xFFFFF8E1);
+            riskColor = palette.intermediate;
+            riskBg = palette.intermediateSurface;
             riskIcon = Icons.info_rounded;
           } else {
-            riskColor = Colors.green;
-            riskBg = const Color(0xFFE8F5E9);
+            riskColor = palette.low;
+            riskBg = palette.lowSurface;
             riskIcon = Icons.check_circle_rounded;
           }
 
           return SingleChildScrollView(
-            padding: const EdgeInsets.all(40.0),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 720 ? 14 : 32),
+            child: ClinicalColumns(
+              minWidth: 900,
               children: [
                 // Left Column: Core case description
                 Expanded(
@@ -131,60 +152,65 @@ class WebCaseDetailPage extends StatelessWidget {
                     children: [
                       // Header panel with export actions
                       Container(
-                        padding: const EdgeInsets.all(28),
-                        decoration: BoxDecoration(color: _surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: _border)),
+                        padding: const EdgeInsets.all(20),
+                        decoration: palette.panel,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              runSpacing: 8,
                               children: [
                                 Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text('Case Reference: #$caseId', style: const TextStyle(color: _text, fontSize: 18, fontWeight: FontWeight.bold)),
+                                    Text('Case Reference: #$caseId', style: TextStyle(color: palette.ink, fontSize: 18, fontWeight: FontWeight.bold)),
                                     const SizedBox(height: 4),
-                                    Text('Screened on $dateStr', style: const TextStyle(color: _muted, fontSize: 13)),
+                                    Text('Screened on $dateStr', style: TextStyle(color: palette.secondary, fontSize: 13)),
                                   ],
                                 ),
-                                ElevatedButton.icon(
+                                ReportAction(
+                                  label: 'Download PDF', iconOnly: true,
+                                  icon: Icons.download_rounded,
+                                  onPressed: () => _exportPdfReport(c, download: true),
+                                ),
+                                ReportAction(
+                                  label: 'Print PDF', icon: Icons.print_outlined,
                                   onPressed: () => _exportPdfReport(c),
-                                  icon: const Icon(Icons.picture_as_pdf_rounded, size: 16, color: Colors.white),
-                                  label: const Text('EXPORT PDF', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
-                                  style: ElevatedButton.styleFrom(backgroundColor: _maroon, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
                                 ),
                               ],
                             ),
-                            const Divider(height: 32, color: _border),
-                            _buildInfoText('Patient Name', patName),
+                            Divider(height: 32, color: palette.line),
+                            _buildInfoText(context, 'Patient Name', patName),
                             const SizedBox(height: 10),
-                            _buildInfoText('Patient UHID', patId),
+                            _buildInfoText(context, 'Patient UHID', patId),
                             const SizedBox(height: 10),
-                            _buildInfoText('Assessing Clinician', doctorName),
+                            _buildInfoText(context, 'Assessing Clinician', doctorName),
                           ],
                         ),
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 20),
                       // Risk classification card
                       _buildRiskBanner(risk, biopsy, conf, riskColor, riskBg, riskIcon),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 20),
                       _buildScoreGauges(clinicalScore, visualScore, riskScore, riskColor),
-                      const SizedBox(height: 24),
-                      if (imagePath.isNotEmpty) _buildImageCard(imagePath),
+                      const SizedBox(height: 20),
+                      if (imagePath.isNotEmpty) _buildImageCard(context, imagePath),
                     ],
                   ),
                 ),
-                const SizedBox(width: 28),
+                const SizedBox(width: 20),
                 // Right Column: Complete checklist parameters & explanations
                 Expanded(
                   flex: 13,
                   child: Column(
                     children: [
-                      _buildClinicalDetailsCard(demo, lesion, exam, assoc),
-                      const SizedBox(height: 24),
-                      _buildFactorsCard(explanations, riskColor),
-                      const SizedBox(height: 24),
-                      if (suggestions.isNotEmpty) _buildSuggestionsCard(suggestions, riskColor),
+                      _buildClinicalDetailsCard(context, demo, lesion, exam, assoc),
+                      const SizedBox(height: 20),
+                      _buildFactorsCard(context, explanations, riskColor),
+                      const SizedBox(height: 20),
+                      if (suggestions.isNotEmpty) _buildSuggestionsCard(context, suggestions, riskColor),
                     ],
                   ),
                 ),
@@ -196,90 +222,32 @@ class WebCaseDetailPage extends StatelessWidget {
     );
   }
 
-  Widget _buildRiskBanner(String category, String recommendation, String confidence, Color color, Color bg, IconData icon) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(28),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(16), border: Border.all(color: color.withOpacity(0.3), width: 1.5)),
-      child: Column(
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, color: color, size: 24),
-              const SizedBox(width: 10),
-              Text(category.toUpperCase(), style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.bold, letterSpacing: 1.5)),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Container(height: 1, color: color.withOpacity(0.15)),
-          const SizedBox(height: 16),
-          Text('Biopsy: $recommendation', textAlign: TextAlign.center, style: TextStyle(color: color.withOpacity(0.85), fontSize: 14, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
-          Text('AI Confidence Level: $confidence', style: TextStyle(color: color.withOpacity(0.6), fontSize: 12.5)),
-        ],
-      ),
-    );
-  }
+  Widget _buildRiskBanner(String category, String recommendation, String confidence,
+      Color color, Color bg, IconData icon) => AssessmentBanner(
+    label: category, agreement: confidence, tint: color, background: bg, icon: icon,
+    recommendation: recommendation.trim().isEmpty
+        ? 'No biopsy recommendation recorded.' : 'Biopsy: $recommendation',
+  );
 
-  Widget _buildScoreGauges(double clinical, double visual, double combined, Color color) {
-    return Container(
-      padding: const EdgeInsets.all(28),
-      decoration: BoxDecoration(color: _surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: _border)),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          _buildGauge('Clinical AI', clinical, _gold),
-          Container(width: 1, height: 70, color: _border),
-          _buildGauge('Visual AI', visual, Colors.blueAccent),
-          Container(width: 1, height: 70, color: _border),
-          _buildGauge('Combined Risk', combined, color, isLarge: true),
-        ],
-      ),
-    );
-  }
+  Widget _buildScoreGauges(double clinical, double visual, double combined, Color color) =>
+      AssessmentScores(clinical: clinical, visual: visual, combined: combined, color: color);
 
-  Widget _buildGauge(String label, double percent, Color color, {bool isLarge = false}) {
-    final double size = isLarge ? 90 : 72;
-    return Column(
-      children: [
-        Stack(
-          alignment: Alignment.center,
-          children: [
-            SizedBox(
-              width: size, height: size,
-              child: CircularProgressIndicator(
-                value: (percent / 100).clamp(0.0, 1.0),
-                color: color,
-                backgroundColor: color.withOpacity(0.08),
-                strokeWidth: isLarge ? 8 : 6,
-              ),
-            ),
-            Text('${percent.toStringAsFixed(1)}%', style: TextStyle(color: _text, fontSize: isLarge ? 14.5 : 12, fontWeight: FontWeight.bold)),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text(label, style: const TextStyle(color: _muted, fontSize: 12, fontWeight: FontWeight.w500)),
-      ],
-    );
-  }
-
-  Widget _buildImageCard(String photo) {
+  Widget _buildImageCard(BuildContext context, String photo) {
     return Container(
-      padding: const EdgeInsets.all(28),
-      decoration: BoxDecoration(color: _surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: _border)),
+      padding: const EdgeInsets.all(20),
+      decoration: context.palette.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Lesion Image Record', style: TextStyle(color: _text, fontSize: 15, fontWeight: FontWeight.bold)),
+          const SectionLead('Lesion Image Record', icon: Icons.photo_outlined),
           const SizedBox(height: 20),
           ClipRRect(
             borderRadius: BorderRadius.circular(12),
             child: Container(
               height: 220,
               width: double.infinity,
-              color: _bg,
-              child: Image.network(LocalDb.resolveUrl(photo), fit: BoxFit.cover),
+              color: context.palette.paper,
+              child: ReportPhoto(LocalDb.resolveUrl(photo)),
             ),
           ),
         ],
@@ -287,32 +255,33 @@ class WebCaseDetailPage extends StatelessWidget {
     );
   }
 
-  Widget _buildClinicalDetailsCard(Map<String, dynamic> demo, Map<String, dynamic> lesion, Map<String, dynamic> exam, Map<String, dynamic> assoc) {
+  Widget _buildClinicalDetailsCard(BuildContext context, Map<String, dynamic> demo, Map<String, dynamic> lesion, Map<String, dynamic> exam, Map<String, dynamic> assoc) {
+    final palette = context.palette;
     return Container(
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(color: _surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: _border)),
+      padding: const EdgeInsets.all(20),
+      decoration: palette.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Clinical Parameters & Findings', style: TextStyle(color: _text, fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 24),
-          _buildParamSection('A. Demographics & Habits', [
+          const SectionLead('Clinical Parameters & Findings', icon: Icons.fact_check_outlined),
+          const SizedBox(height: 20),
+          _buildParamSection(context, 'A. Demographics & Habits', [
             'Smoking status: ${demo['smokingStatus'] ?? "No"} (${demo['smokingDuration'] ?? 0} yrs)',
             'Smokeless tobacco: ${demo['smokelessTobacco'] == true ? "Yes" : "No"}',
             'Alcohol: ${demo['alcohol'] ?? "No"}',
             'Diabetes: ${demo['diabetes'] == true ? "Yes" : "No"}',
             'Immunocompromised: ${demo['immunocompromised'] == true ? "Yes" : "No"}',
           ]),
-          const Divider(height: 28, color: _border),
-          _buildParamSection('B. Lesion History', [
+          Divider(height: 28, color: palette.line),
+          _buildParamSection(context, 'B. Lesion History', [
             'Duration: ${lesion['duration'] ?? "N/A"}',
             'Onset: ${lesion['onset'] ?? "N/A"}',
             'Recurrence: ${lesion['recurrence'] ?? "N/A"}',
             'Pain profile: ${lesion['pain'] ?? "N/A"}',
             'Healing pattern: ${lesion['healingPattern'] ?? "N/A"}',
           ]),
-          const Divider(height: 28, color: _border),
-          _buildParamSection('C. Clinical Examination', [
+          Divider(height: 28, color: palette.line),
+          _buildParamSection(context, 'C. Clinical Examination', [
             'Anatomical site: ${exam['site'] ?? "N/A"}',
             'Size: ${exam['size'] ?? 0} mm',
             'Shape: ${exam['shape'] ?? "N/A"}',
@@ -326,37 +295,39 @@ class WebCaseDetailPage extends StatelessWidget {
     );
   }
 
-  Widget _buildParamSection(String title, List<String> details) {
+  Widget _buildParamSection(BuildContext context, String title, List<String> details) {
+    final palette = context.palette;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(title, style: const TextStyle(color: _text, fontSize: 14, fontWeight: FontWeight.bold)),
+        Text(title, style: TextStyle(color: palette.ink, fontSize: 14, fontWeight: FontWeight.bold)),
         const SizedBox(height: 12),
         Wrap(
           spacing: 20,
           runSpacing: 10,
           children: details.map((d) => Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(color: _bg, borderRadius: BorderRadius.circular(8), border: Border.all(color: _border)),
-                child: Text(d, style: const TextStyle(color: _text, fontSize: 13)),
+                decoration: BoxDecoration(color: palette.paper, borderRadius: BorderRadius.circular(8), border: Border.all(color: palette.line)),
+                child: Text(d, style: TextStyle(color: palette.ink, fontSize: 13)),
               )).toList(),
         ),
       ],
     );
   }
 
-  Widget _buildFactorsCard(List<dynamic> factors, Color color) {
+  Widget _buildFactorsCard(BuildContext context, List<dynamic> factors, Color color) {
+    final palette = context.palette;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(color: _surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: _border)),
+      padding: const EdgeInsets.all(20),
+      decoration: palette.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('AI Diagnostic Factors', style: TextStyle(color: _text, fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 24),
+          Text('Risk factors', style: TextStyle(color: palette.ink, fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 20),
           if (factors.isEmpty)
-            const Text('No critical risk triggers identified.', style: TextStyle(color: _muted, fontSize: 13))
+            Text('No risk factors recorded.', style: TextStyle(color: palette.secondary, fontSize: 13))
           else
             ...factors.map((f) => Padding(
                   padding: const EdgeInsets.only(bottom: 12.0),
@@ -364,7 +335,7 @@ class WebCaseDetailPage extends StatelessWidget {
                     children: [
                       Icon(Icons.error_outline_rounded, color: color, size: 18),
                       const SizedBox(width: 12),
-                      Expanded(child: Text(f.toString(), style: const TextStyle(color: _text, fontSize: 14.5))),
+                      Expanded(child: Text(f.toString(), style: TextStyle(color: palette.ink, fontSize: 14.5))),
                     ],
                   ),
                 )),
@@ -373,23 +344,24 @@ class WebCaseDetailPage extends StatelessWidget {
     );
   }
 
-  Widget _buildSuggestionsCard(List<dynamic> suggestions, Color color) {
+  Widget _buildSuggestionsCard(BuildContext context, List<dynamic> suggestions, Color color) {
+    final palette = context.palette;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(color: _surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: _border)),
+      padding: const EdgeInsets.all(20),
+      decoration: palette.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Differentials suggestions', style: TextStyle(color: _text, fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 24),
+          Text('Differentials suggestions', style: TextStyle(color: palette.ink, fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 20),
           ...suggestions.map((s) => Padding(
                 padding: const EdgeInsets.only(bottom: 12.0),
                 child: Row(
                   children: [
-                    const Icon(Icons.bookmark_added_outlined, color: _gold, size: 18),
+                    Icon(Icons.bookmark_added_outlined, color: palette.gold, size: 18),
                     const SizedBox(width: 12),
-                    Expanded(child: Text(s.toString(), style: const TextStyle(color: _text, fontSize: 14.5, fontWeight: FontWeight.w500))),
+                    Expanded(child: Text(s.toString(), style: TextStyle(color: palette.ink, fontSize: 14.5, fontWeight: FontWeight.w500))),
                   ],
                 ),
               )),
@@ -398,11 +370,11 @@ class WebCaseDetailPage extends StatelessWidget {
     );
   }
 
-  Widget _buildInfoText(String label, String value) {
+  Widget _buildInfoText(BuildContext context, String label, String value) {
     return Row(
       children: [
-        Text('$label: ', style: const TextStyle(color: _muted, fontSize: 14, fontWeight: FontWeight.w500)),
-        Text(value, style: const TextStyle(color: _text, fontSize: 14, fontWeight: FontWeight.bold)),
+        Text('$label: ', style: TextStyle(color: context.palette.secondary, fontSize: 14, fontWeight: FontWeight.w500)),
+        Text(value, style: TextStyle(color: context.palette.ink, fontSize: 14, fontWeight: FontWeight.bold)),
       ],
     );
   }

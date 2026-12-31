@@ -1,3 +1,4 @@
+import 'design.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -9,7 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'db/local_db.dart';
 import 'db/session.dart';
 
-// Analytics Page — Fully Upgraded Clinician Dashboard Suite (Phase 2)
+// Analytics Page · Fully Upgraded Clinician Dashboard Suite (Phase 2)
 
 class AnalyticsPage extends StatefulWidget {
   const AnalyticsPage({super.key});
@@ -19,14 +20,6 @@ class AnalyticsPage extends StatefulWidget {
 
 class _AnalyticsPageState extends State<AnalyticsPage>
     with SingleTickerProviderStateMixin {
-  static const Color _bg      = Color(0xFFFAF7F4);
-  static const Color _surface = Color(0xFFFFFFFF);
-  static const Color _maroon  = Color(0xFF7B1E3A);
-  static const Color _maroonD = Color(0xFF5C1028);
-  static const Color _gold    = Color(0xFFC9A84C);
-  static const Color _muted   = Color(0xFF9E8A8F);
-  static const Color _border  = Color(0xFFE8DDD8);
-  static const Color _text    = Color(0xFF1E0A10);
 
   List<Map<String, dynamic>> _allCases = [];
   bool _loading = true;
@@ -49,7 +42,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   final TextEditingController _searchCtrl = TextEditingController();
 
   // Clinician Details for PDF Report
-  String _licenseNo = 'DCI-98745-A';
+  String _licenseNo = '';
   List<Offset?> _signaturePoints = [];
 
   // Saved Audits Log
@@ -59,7 +52,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   void initState() {
     super.initState();
     _fadeCtrl = AnimationController(
-        duration: const Duration(milliseconds: 600), vsync: this)..forward();
+        duration: const Duration(milliseconds: 160), vsync: this)..forward();
     _fade = CurvedAnimation(parent: _fadeCtrl, curve: Curves.easeOut);
     _loadData();
   }
@@ -73,11 +66,12 @@ class _AnalyticsPageState extends State<AnalyticsPage>
 
   Future<void> _loadData() async {
     // 1. Fetch cases from local database/API
-    final raw = await LocalDb.instance.getCases(Session.instance.doctorId);
+    final raw = await LocalDb.instance.getCases(Session.instance.doctorId, completed: true);
     
     // Deduplicate: Keep only the latest assessment for each patient
     final Map<String, Map<String, dynamic>> uniqueMap = {};
     for (var c in raw) {
+      if (c['status'] != 'Completed' || c['risk_category'] == 'ERROR') continue;
       final pid = c['patient_id']?.toString() ?? 'unknown';
       if (!uniqueMap.containsKey(pid)) {
         uniqueMap[pid] = c;
@@ -90,7 +84,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
 
     // 3. Load registration/signature preferences
     final prefs = await SharedPreferences.getInstance();
-    final license = prefs.getString('pref_license_no') ?? 'DCI-98745-A';
+    final license = prefs.getString('pref_license_no') ?? '';
     
     List<Offset?> sigPoints = [];
     final sigStr = prefs.getString('pref_signature_data') ?? '';
@@ -232,10 +226,10 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   //  METRICS CALCULATIONS
   // ─────────────────────────────────────────────────────────────────────────────
 
-  // AI-Clinician Agreement Rate (clinical_score vs visual_score)
-  double get _agreementRate {
-    final cases = _activeCases;
-    if (cases.isEmpty) return 100.0;
+  // Agreement between available clinical and visual scores at the same threshold.
+  double? get _agreementRate {
+    final cases = _activeCases.where((c) => c['clinical_score'] is num && c['visual_score'] is num).toList();
+    if (cases.isEmpty) return null;
     int matches = 0;
     for (final c in cases) {
       final cScore = (c['clinical_score'] as num?)?.toDouble() ?? 0.0;
@@ -335,9 +329,17 @@ class _AnalyticsPageState extends State<AnalyticsPage>
 
       final isHigh = (c['risk_category'] ?? '').toString().toUpperCase().contains('HIGH');
       if (hasHabits) {
-        if (isHigh) habitsHigh++; else habitsLow++;
+        if (isHigh) {
+          habitsHigh++;
+        } else {
+          habitsLow++;
+        }
       } else {
-        if (isHigh) noHabitsHigh++; else noHabitsLow++;
+        if (isHigh) {
+          noHabitsHigh++;
+        } else {
+          noHabitsLow++;
+        }
       }
     }
     return {
@@ -350,6 +352,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   List<double> get _regressionTrend {
     final Map<String, List<Map<String, dynamic>>> group = {};
     for (final c in _allCases) {
+      if (c['status'] != 'Completed' || c['risk_category'] == 'ERROR') continue;
       final pid = c['patient_id']?.toString() ?? '';
       if (pid.isNotEmpty) {
         group.putIfAbsent(pid, () => []).add(c);
@@ -434,7 +437,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
     };
   }
 
-  // AI Confidence Score Distribution histogram
+  // Clinical agreement Score Distribution histogram
   Map<String, int> get _confidenceBins {
     final m = {'<80%': 0, '80-90%': 0, '90-95%': 0, '95-100%': 0};
     for (final c in _activeCases) {
@@ -460,23 +463,23 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: context.palette.paper,
       body: FadeTransition(
         opacity: _fade,
         child: CustomScrollView(
           slivers: [
             _appBar(),
             if (_loading)
-              const SliverFillRemaining(
+              SliverFillRemaining(
                 child: Center(
-                  child: CircularProgressIndicator(color: _maroon, strokeWidth: 2),
+                  child: EqualizerBars(color: context.palette.brand, semanticsLabel: 'Loading analytics'),
                 ),
               )
             else if (_allCases.isEmpty)
               SliverFillRemaining(child: _empty())
             else
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
                     _searchAndFilters(),
@@ -492,21 +495,29 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                       const SizedBox(height: 16),
                       _interactiveAnatomicalHeatmap(),
                       const SizedBox(height: 16),
-                      _interactivePieCard(),
+                      ClinicalColumns(children: [
+                        Expanded(child: _interactivePieCard()),
+                        const SizedBox(width: 18),
+                        Expanded(child: _interactiveBarCard()),
+                      ]),
                       const SizedBox(height: 16),
-                      _interactiveBarCard(),
+                      ClinicalColumns(children: [
+                        Expanded(child: _regressionCard()),
+                        const SizedBox(width: 18),
+                        Expanded(child: _demographicsCard()),
+                      ]),
                       const SizedBox(height: 16),
-                      _regressionCard(),
+                      ClinicalColumns(children: [
+                        Expanded(child: _riskFactorWeightageCard()),
+                        const SizedBox(width: 18),
+                        Expanded(child: _confidenceHistogramCard()),
+                      ]),
                       const SizedBox(height: 16),
-                      _demographicsCard(),
-                      const SizedBox(height: 16),
-                      _riskFactorWeightageCard(),
-                      const SizedBox(height: 16),
-                      _confidenceHistogramCard(),
-                      const SizedBox(height: 16),
-                      _habitCorrelationCard(),
-                      const SizedBox(height: 16),
-                      _topSites(),
+                      ClinicalColumns(children: [
+                        Expanded(child: _habitCorrelationCard()),
+                        const SizedBox(width: 18),
+                        Expanded(child: _topSites()),
+                      ]),
                       const SizedBox(height: 16),
                       _actionsCard(),
                       const SizedBox(height: 16),
@@ -524,7 +535,8 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   SliverAppBar _appBar() {
     return SliverAppBar(
       pinned: true,
-      backgroundColor: _maroon,
+      toolbarHeight: 66,
+      backgroundColor: context.palette.action,
       elevation: 0,
       leading: Navigator.canPop(context)
           ? IconButton(
@@ -534,24 +546,20 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           : null,
       title: const Text(
         'Caseload Insights',
-        style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600),
+        style: TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w700),
       ),
       actions: [
         if (!_loading && _allCases.isNotEmpty)
-          IconButton(
-            icon: const Icon(Icons.print_rounded, color: Colors.white, size: 20),
-            tooltip: 'Export PDF Report',
+          ReportAction(
+            label: 'Export PDF Report', iconOnly: true, foreground: Colors.white,
+            icon: Icons.print_rounded,
             onPressed: () async {
               await _exportPdfReport();
               await _saveAuditLogEntry();
             },
           ),
       ],
-      flexibleSpace: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(colors: [_maroonD, _maroon]),
-        ),
-      ),
+      flexibleSpace: DecoratedBox(decoration: context.palette.cover),
     );
   }
 
@@ -559,22 +567,23 @@ class _AnalyticsPageState extends State<AnalyticsPage>
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.bar_chart_rounded, size: 80, color: _muted.withOpacity(0.25)),
+            Icon(Icons.bar_chart_rounded, size: 80, color: context.palette.secondary.withAlpha((255 * 0.25).round())),
             const SizedBox(height: 16),
-            const Text(
+            Text(
               'No diagnostic logs found',
-              style: TextStyle(color: _muted, fontSize: 16, fontWeight: FontWeight.w600),
+              style: TextStyle(color: context.palette.secondary, fontSize: 16, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 8),
             Text(
-              'Assess patients to generate clinical insights.',
-              style: TextStyle(color: _muted.withOpacity(0.6), fontSize: 12),
+              'Complete an assessment to see trends here.',
+              style: TextStyle(color: context.palette.secondary, fontSize: 12),
             ),
           ],
         ),
       );
 
   Widget _emptyFilterResults() {
+    final palette = context.palette;
     return _card(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
@@ -584,20 +593,20 @@ class _AnalyticsPageState extends State<AnalyticsPage>
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: _maroon.withOpacity(0.08),
+                color: palette.brand.withAlpha((255 * 0.08).round()),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.filter_list_off_rounded,
                 size: 48,
-                color: _maroon,
+                color: palette.brand,
               ),
             ),
             const SizedBox(height: 20),
-            const Text(
-              'No cases match selected filters',
+            Text(
+              'No matching cases',
               style: TextStyle(
-                color: _text,
+                color: palette.ink,
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
               ),
@@ -605,9 +614,9 @@ class _AnalyticsPageState extends State<AnalyticsPage>
             ),
             const SizedBox(height: 8),
             Text(
-              'Try adjusting your search query, risk category, or clinical habits filters to view matching analytics.',
+              'Change your search or clear a filter.',
               style: TextStyle(
-                color: _muted,
+                color: palette.secondary,
                 fontSize: 12.5,
                 height: 1.4,
               ),
@@ -637,13 +646,13 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                 ),
               ),
               style: ElevatedButton.styleFrom(
-                backgroundColor: _maroon,
+                backgroundColor: palette.action,
                 foregroundColor: Colors.white,
                 elevation: 0,
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(color: _gold, width: 1),
+                  side: BorderSide(color: palette.gold, width: 1),
                 ),
               ),
             ),
@@ -654,15 +663,16 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   }
 
   Widget _searchAndFilters() {
+    final palette = context.palette;
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
             decoration: BoxDecoration(
-              color: _bg,
+              color: palette.paper,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: _border),
+              border: Border.all(color: palette.line),
             ),
             child: TextField(
               controller: _searchCtrl,
@@ -672,74 +682,64 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                 });
               },
               style: const TextStyle(fontSize: 13),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 hintText: "Search patient name or ID...",
-                hintStyle: TextStyle(color: _muted, fontSize: 13),
-                prefixIcon: Icon(Icons.search_rounded, color: _muted, size: 18),
+                hintStyle: TextStyle(color: palette.secondary, fontSize: 13),
+                prefixIcon: Icon(Icons.search_rounded, color: palette.secondary, size: 18),
                 border: InputBorder.none,
                 contentPadding: EdgeInsets.symmetric(vertical: 12),
               ),
             ),
           ),
           const SizedBox(height: 12),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
+          Wrap(spacing:8, runSpacing:4, children: [
                 _filterChip("Indurated", _filterInduration, (val) => setState(() => _filterInduration = val)),
-                const SizedBox(width: 8),
                 _filterChip("Bleeding", _filterBleeding, (val) => setState(() => _filterBleeding = val)),
-                const SizedBox(width: 8),
                 _filterChip("Tobacco Habit", _filterTobacco, (val) => setState(() => _filterTobacco = val)),
-                const SizedBox(width: 8),
                 _filterChip("Biopsy Referral", _filterBiopsy, (val) => setState(() => _filterBiopsy = val)),
-              ],
-            ),
-          ),
+              ]),
         ],
       ),
     );
   }
 
   Widget _filterChip(String label, bool active, ValueChanged<bool> onChanged) {
+    final palette = context.palette;
     return FilterChip(
-      label: Text(label, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold)),
+      label: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
       selected: active,
       onSelected: onChanged,
-      selectedColor: _maroon,
+      selectedColor: palette.action,
       checkmarkColor: Colors.white,
-      labelStyle: TextStyle(color: active ? Colors.white : _text),
-      backgroundColor: _bg,
+      labelStyle: TextStyle(color: active ? Colors.white : palette.ink),
+      backgroundColor: palette.paper,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: active ? _maroon : _border),
+        side: BorderSide(color: active ? palette.action : palette.line),
       ),
       visualDensity: VisualDensity.compact,
     );
   }
 
   Widget _rangeSelector() {
+    final palette = context.palette;
     return Container(
       width: double.infinity,
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _border),
-      ),
+      decoration: palette.panel,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          const Text(
+          Text(
             "TIME FILTER",
-            style: TextStyle(color: _muted, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 1.5),
+            style: TextStyle(color: palette.secondary, fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1.5),
           ),
           SegmentedButton<String>(
             segments: const [
-              ButtonSegment(value: '7D', label: Text('7D', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold))),
-              ButtonSegment(value: '30D', label: Text('30D', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold))),
-              ButtonSegment(value: '6M', label: Text('6M', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold))),
-              ButtonSegment(value: 'ALL', label: Text('ALL', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold))),
+              ButtonSegment(value: '7D', label: Text('7D', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+              ButtonSegment(value: '30D', label: Text('30D', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+              ButtonSegment(value: '6M', label: Text('6M', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+              ButtonSegment(value: 'ALL', label: Text('ALL', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
             ],
             selected: {_selectedRange},
             onSelectionChanged: (Set<String> sel) {
@@ -748,10 +748,10 @@ class _AnalyticsPageState extends State<AnalyticsPage>
               });
             },
             style: SegmentedButton.styleFrom(
-              backgroundColor: _bg,
-              selectedBackgroundColor: _maroon,
+              backgroundColor: palette.paper,
+              selectedBackgroundColor: palette.action,
               selectedForegroundColor: Colors.white,
-              foregroundColor: _text,
+              foregroundColor: palette.ink,
               visualDensity: VisualDensity.compact,
             ),
             showSelectedIcon: false,
@@ -762,6 +762,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   }
 
   Widget _statsDashboard() {
+    final palette = context.palette;
     final h = _riskCount('HIGH');
     final m = _riskCount('INTERMEDIATE');
     final l = _riskCount('LOW');
@@ -778,7 +779,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                 Expanded(
                   child: Text(
                     "Filters: ${_selectedRiskFilter ?? 'ALL'} Risk | ${_selectedAnatomicalSiteFilter ?? 'ALL'} Site",
-                    style: const TextStyle(color: _maroon, fontSize: 11, fontWeight: FontWeight.bold),
+                    style: TextStyle(color: palette.brand, fontSize: 12, fontWeight: FontWeight.bold),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -789,22 +790,27 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                   }),
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(color: _maroon.withOpacity(0.08), borderRadius: BorderRadius.circular(8)),
-                    child: const Text("Clear Filters", style: TextStyle(color: _maroon, fontSize: 10, fontWeight: FontWeight.bold)),
+                    decoration: BoxDecoration(color: palette.brand.withAlpha((255 * 0.08).round()), borderRadius: BorderRadius.circular(8)),
+                    child: Text("Clear Filters", style: TextStyle(color: palette.brand, fontSize: 12, fontWeight: FontWeight.bold)),
                   ),
                 ),
               ],
             ),
           ),
-        Row(
+        ClinicalColumns(
+          minWidth: 600, gap: 10,
           children: [
-            _statBox(_total.toString(), 'Total cases', _maroon, Colors.white, null),
-            const SizedBox(width: 8),
-            _statBox(h.toString(), 'High risk', const Color(0xFFFFEBEE), const Color(0xFFC62828), 'HIGH'),
-            const SizedBox(width: 8),
-            _statBox(m.toString(), 'Medium risk', const Color(0xFFFFF8E1), const Color(0xFFE65100), 'INTERMEDIATE'),
-            const SizedBox(width: 8),
-            _statBox(l.toString(), 'Low risk', const Color(0xFFE8F5E9), const Color(0xFF2E7D32), 'LOW'),
+            Expanded(child: Row(children: [
+              _statBox(_total.toString(), 'Total cases', palette.action, Colors.white, null),
+              const SizedBox(width: 10),
+              _statBox(h.toString(), 'High risk', palette.tone(const Color(0xFFFCECED), palette.highSurface), palette.high, 'HIGH'),
+            ])),
+            const SizedBox(width: 10),
+            Expanded(child: Row(children: [
+              _statBox(m.toString(), 'Medium risk', palette.intermediateSurface, palette.intermediate, 'INTERMEDIATE'),
+              const SizedBox(width: 10),
+              _statBox(l.toString(), 'Low risk', palette.lowSurface, palette.low, 'LOW'),
+            ])),
           ],
         ),
       ],
@@ -812,50 +818,36 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   }
 
   Widget _statBox(String val, String label, Color bg, Color fg, String? filter) {
-    final isSelected = _selectedRiskFilter == filter && filter != null;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          if (filter != null) {
-            setState(() {
-              _selectedRiskFilter = isSelected ? null : filter;
-            });
-          }
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          decoration: BoxDecoration(
-            color: isSelected ? fg : bg,
-            borderRadius: BorderRadius.circular(16),
-            border: isSelected ? Border.all(color: _gold, width: 2) : Border.all(color: _border),
-            boxShadow: [
-              BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 8, offset: const Offset(0, 4))
-            ],
-          ),
-          child: Column(
-            children: [
-              Text(
-                val,
-                style: TextStyle(color: isSelected ? Colors.white : fg, fontSize: 20, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                label,
-                style: TextStyle(
-                  color: isSelected ? Colors.white.withOpacity(0.8) : fg.withOpacity(0.7),
-                  fontSize: 9,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
+    final active = filter != null && _selectedRiskFilter == filter;
+    final ink = active ? context.palette.onAccent : fg;
+    return Expanded(child: Semantics(
+      selected: filter == null ? null : active,
+      child: Material(
+        color: active ? fg : bg,
+        borderRadius: const BorderRadius.all(Radius.circular(17)),
+        child: InkWell(
+          borderRadius: const BorderRadius.all(Radius.circular(17)),
+          onTap: filter == null ? null : () => setState(() => _selectedRiskFilter = active ? null : filter),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 15,horizontal: 14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Text(val, style: TextStyle(
+                  fontSize: 24, height: 1.15, color: ink, fontWeight: FontWeight.w700))),
+                if (active) Icon(Icons.check_circle_outline_rounded, size: 19, color: ink),
+              ]),
+              const SizedBox(height: 6),
+              Text(label,style: TextStyle(color: ink,fontSize: 13,fontWeight: FontWeight.w600)),
+            ]),
           ),
         ),
       ),
-    );
+    ));
   }
 
   Widget _agreementAndSyncSection() {
-    return Row(
+    final palette = context.palette;
+    return ClinicalColumns(minWidth: 560,
       children: [
         // Agreement Gauge
         Expanded(
@@ -864,9 +856,9 @@ class _AnalyticsPageState extends State<AnalyticsPage>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  "DIAGNOSTIC CONSENSUS",
-                  style: TextStyle(color: _muted, fontSize: 8.5, fontWeight: FontWeight.w800, letterSpacing: 1.0),
+                Text(
+                  "Diagnostic consensus",
+                  style: palette.section,
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -878,23 +870,23 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                           width: 50,
                           height: 50,
                           child: CircularProgressIndicator(
-                            value: _agreementRate / 100.0,
-                            color: _gold,
-                            backgroundColor: _gold.withOpacity(0.12),
+                            value: (_agreementRate ?? 0) / 100.0,
+                            color: palette.gold,
+                            backgroundColor: palette.gold.withAlpha((255 * 0.12).round()),
                             strokeWidth: 5,
                           ),
                         ),
                         Text(
-                          "${_agreementRate.toStringAsFixed(0)}%",
-                          style: const TextStyle(color: _text, fontSize: 11, fontWeight: FontWeight.bold),
+                          _agreementRate == null ? 'N/A' : "${_agreementRate!.toStringAsFixed(0)}%",
+                          style: TextStyle(color: palette.ink, fontSize: 12, fontWeight: FontWeight.bold),
                         ),
                       ],
                     ),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        "Clinical vs AI visual category agreement rate.",
-                        style: TextStyle(color: _muted, fontSize: 10, height: 1.3),
+                        "Clinical and image scores on the same side of 50%.",
+                        style: TextStyle(color: palette.secondary, fontSize: 12, height: 1.3),
                       ),
                     ),
                   ],
@@ -911,16 +903,16 @@ class _AnalyticsPageState extends State<AnalyticsPage>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  "CLOUD SYNC LATENCY",
-                  style: TextStyle(color: _muted, fontSize: 8.5, fontWeight: FontWeight.w800, letterSpacing: 1.0),
+                Text(
+                  "Server response",
+                  style: palette.section,
                 ),
                 const SizedBox(height: 12),
                 Row(
                   children: [
                     Icon(
                       _pingLatency != null ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
-                      color: _pingLatency != null ? Colors.green : Colors.red,
+                      color: _pingLatency != null ? palette.low : palette.high,
                       size: 24,
                     ),
                     const SizedBox(width: 10),
@@ -929,17 +921,17 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            _pingLatency != null ? "Online: ${_pingLatency}ms" : "Offline Cache",
+                            _pingLatency != null ? "Online: ${_pingLatency}ms" : "Server unavailable",
                             style: TextStyle(
-                              color: _pingLatency != null ? Colors.green : Colors.red,
-                              fontSize: 11,
+                              color: _pingLatency != null ? palette.low : palette.high,
+                              fontSize: 12,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
                           const SizedBox(height: 2),
-                          const Text(
-                            "FastAPI backend status checker.",
-                            style: TextStyle(color: _muted, fontSize: 9),
+                          Text(
+                            "Last server response time.",
+                            style: TextStyle(color: palette.secondary, fontSize: 12),
                           ),
                         ],
                       ),
@@ -955,6 +947,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   }
 
   Widget _interactiveAnatomicalHeatmap() {
+    final palette = context.palette;
     // Standard list of anatomical sites
     final sitesList = ['Buccal Mucosa', 'Tongue', 'Labial Mucosa', 'Floor of Mouth', 'Hard Palate', 'Gingiva'];
     
@@ -983,15 +976,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("ORAL ANATOMICAL HEATMAP", style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text("ORAL ANATOMICAL HEATMAP", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
                   SizedBox(height: 2),
-                  Text("Tap a region to filter all caseload metrics", style: TextStyle(color: _muted, fontSize: 10)),
+                  Text("Tap a region to filter all caseload metrics", style: TextStyle(color: palette.secondary, fontSize: 12)),
                 ],
               ),
-              Icon(Icons.adjust_rounded, color: _maroon, size: 20),
+              Icon(Icons.adjust_rounded, color: palette.brand, size: 20),
             ],
           ),
           const Divider(height: 20),
@@ -1010,22 +1003,22 @@ class _AnalyticsPageState extends State<AnalyticsPage>
               final count = frequencies[site] ?? 0;
               final isFiltered = _selectedAnatomicalSiteFilter == site;
 
-              Color cellColor = _bg;
-              Color borderCol = _border;
-              Color txtColor = _text;
+              Color cellColor = palette.paper;
+              Color borderCol = palette.line;
+              Color txtColor = palette.ink;
 
               if (isFiltered) {
-                cellColor = _maroon;
-                borderCol = _gold;
+                cellColor = palette.action;
+                borderCol = palette.gold;
                 txtColor = Colors.white;
               } else if (count >= 3) {
-                cellColor = _maroon.withOpacity(0.12);
-                borderCol = _maroon;
-                txtColor = _maroon;
+                cellColor = palette.brand.withAlpha((255 * 0.12).round());
+                borderCol = palette.brand;
+                txtColor = palette.brand;
               } else if (count > 0) {
-                cellColor = _gold.withOpacity(0.15);
-                borderCol = _gold;
-                txtColor = _text;
+                cellColor = palette.gold.withAlpha((255 * 0.15).round());
+                borderCol = palette.gold;
+                txtColor = palette.ink;
               }
 
               return GestureDetector(
@@ -1049,7 +1042,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                         site,
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: 10,
+                          fontSize: 12,
                           fontWeight: FontWeight.bold,
                           color: txtColor,
                         ),
@@ -1058,9 +1051,9 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                       Text(
                         "$count Cases",
                         style: TextStyle(
-                          fontSize: 9,
+                          fontSize: 12,
                           fontWeight: FontWeight.w800,
-                          color: isFiltered ? _gold : _muted,
+                          color: isFiltered ? palette.gold : palette.secondary,
                         ),
                       ),
                     ],
@@ -1075,6 +1068,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   }
 
   Widget _interactivePieCard() {
+    final palette = context.palette;
     final h = _riskCount('HIGH');
     final m = _riskCount('INTERMEDIATE');
     final l = _riskCount('LOW');
@@ -1087,15 +1081,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("DIAGNOSTIC RISK DISTRIBUTION", style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text("DIAGNOSTIC RISK DISTRIBUTION", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
                   SizedBox(height: 2),
-                  Text("Visual classification profiles", style: TextStyle(color: _muted, fontSize: 10)),
+                  Text("Visual classification profiles", style: TextStyle(color: palette.secondary, fontSize: 12)),
                 ],
               ),
-              Icon(Icons.pie_chart_outline_rounded, color: _maroon, size: 20),
+              Icon(Icons.pie_chart_outline_rounded, color: palette.brand, size: 20),
             ],
           ),
           const Divider(height: 24),
@@ -1123,25 +1117,25 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                     centerSpaceRadius: 28,
                     sections: [
                       PieChartSectionData(
-                        color: const Color(0xFFC62828),
+                        color: palette.high,
                         value: h.toDouble(),
                         title: '${((h / t) * 100).round()}%',
                         radius: _touchedPieIndex == 0 ? 24 : 18,
-                        titleStyle: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
+                        titleStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: palette.onAccent),
                       ),
                       PieChartSectionData(
-                        color: const Color(0xFFE65100),
+                        color: palette.intermediate,
                         value: m.toDouble(),
                         title: '${((m / t) * 100).round()}%',
                         radius: _touchedPieIndex == 1 ? 24 : 18,
-                        titleStyle: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
+                        titleStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: palette.onAccent),
                       ),
                       PieChartSectionData(
-                        color: const Color(0xFF2E7D32),
+                        color: palette.low,
                         value: l.toDouble(),
                         title: '${((l / t) * 100).round()}%',
                         radius: _touchedPieIndex == 2 ? 24 : 18,
-                        titleStyle: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
+                        titleStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: palette.onAccent),
                       ),
                     ],
                   ),
@@ -1151,11 +1145,11 @@ class _AnalyticsPageState extends State<AnalyticsPage>
               Expanded(
                 child: Column(
                   children: [
-                    _legendRow('High Risk', h, t, const Color(0xFFC62828)),
+                    _legendRow('High Risk', h, t, palette.high),
                     const SizedBox(height: 8),
-                    _legendRow('Intermediate', m, t, const Color(0xFFE65100)),
+                    _legendRow('Intermediate', m, t, palette.intermediate),
                     const SizedBox(height: 8),
-                    _legendRow('Low Risk', l, t, const Color(0xFF2E7D32)),
+                    _legendRow('Low Risk', l, t, palette.low),
                   ],
                 ),
               ),
@@ -1172,13 +1166,14 @@ class _AnalyticsPageState extends State<AnalyticsPage>
       children: [
         Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
         const SizedBox(width: 8),
-        Expanded(child: Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600))),
-        Text('$count ($pct%)', style: TextStyle(color: _muted, fontSize: 11, fontWeight: FontWeight.bold)),
+        Expanded(child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
+        Text('$count ($pct%)', style: TextStyle(color: context.palette.secondary, fontSize: 12, fontWeight: FontWeight.bold)),
       ],
     );
   }
 
   Widget _interactiveBarCard() {
+    final palette = context.palette;
     final counts = _monthly;
     final labels = _monthLabels;
     final maxV = counts.reduce(math.max).toDouble().clamp(1.0, 9999.0);
@@ -1190,15 +1185,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("SCREENING RATE VOLUMES", style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text("SCREENING RATE VOLUMES", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
                   SizedBox(height: 2),
-                  Text("Assessments count over last 6 months", style: TextStyle(color: _muted, fontSize: 10)),
+                  Text("Assessments count over last 6 months", style: TextStyle(color: palette.secondary, fontSize: 12)),
                 ],
               ),
-              Icon(Icons.bar_chart_rounded, color: _maroon, size: 20),
+              Icon(Icons.bar_chart_rounded, color: palette.brand, size: 20),
             ],
           ),
           const Divider(height: 24),
@@ -1210,12 +1205,12 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                 maxY: maxV * 1.2,
                 barTouchData: BarTouchData(
                   touchTooltipData: BarTouchTooltipData(
-                    getTooltipColor: (_) => _maroon,
+                    getTooltipColor: (_) => palette.action,
                     tooltipRoundedRadius: 8,
                     getTooltipItem: (group, groupIndex, rod, rodIndex) {
                       return BarTooltipItem(
                         '${rod.toY.round()} Cases',
-                        const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                        const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
                       );
                     },
                   ),
@@ -1225,7 +1220,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                   drawHorizontalLine: true,
                   drawVerticalLine: false,
                   horizontalInterval: (maxV / 4).clamp(1.0, 999.0),
-                  getDrawingHorizontalLine: (val) => FlLine(color: _border.withOpacity(0.5), strokeWidth: 0.8),
+                  getDrawingHorizontalLine: (val) => FlLine(color: palette.line.withAlpha((255 * 0.5).round()), strokeWidth: 0.8),
                 ),
                 borderData: FlBorderData(show: false),
                 titlesData: FlTitlesData(
@@ -1240,7 +1235,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                         if (idx >= 0 && idx < 6) {
                           return Padding(
                             padding: const EdgeInsets.only(top: 6),
-                            child: Text(labels[idx], style: TextStyle(color: _muted, fontSize: 10, fontWeight: FontWeight.bold)),
+                            child: Text(labels[idx], style: TextStyle(color: palette.secondary, fontSize: 12, fontWeight: FontWeight.bold)),
                           );
                         }
                         return const SizedBox();
@@ -1254,8 +1249,8 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                     barRods: [
                       BarChartRodData(
                         toY: counts[i].toDouble(),
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFFC9A84C), Color(0xFF7B1E3A)],
+                        gradient: LinearGradient(
+                          colors: [palette.gold, palette.brand],
                           begin: Alignment.bottomCenter,
                           end: Alignment.topCenter,
                         ),
@@ -1274,6 +1269,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   }
 
   Widget _regressionCard() {
+    final palette = context.palette;
     final trend = _regressionTrend;
     if (trend.isEmpty) {
       return const SizedBox();
@@ -1286,15 +1282,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("CLINICAL RISK PROGRESSION", style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text("CLINICAL RISK PROGRESSION", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
                   SizedBox(height: 2),
-                  Text("Risk regression trend on patient follow-ups", style: TextStyle(color: _muted, fontSize: 10)),
+                  Text("Risk regression trend on patient follow-ups", style: TextStyle(color: palette.secondary, fontSize: 12)),
                 ],
               ),
-              Icon(Icons.show_chart_rounded, color: _maroon, size: 20),
+              Icon(Icons.show_chart_rounded, color: palette.brand, size: 20),
             ],
           ),
           const Divider(height: 24),
@@ -1307,7 +1303,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                 gridData: FlGridData(
                   show: true,
                   horizontalInterval: 25.0,
-                  getDrawingHorizontalLine: (val) => FlLine(color: _border.withOpacity(0.5), strokeWidth: 0.8),
+                  getDrawingHorizontalLine: (val) => FlLine(color: palette.line.withAlpha((255 * 0.5).round()), strokeWidth: 0.8),
                   drawVerticalLine: false,
                 ),
                 borderData: FlBorderData(show: false),
@@ -1316,7 +1312,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                     sideTitles: SideTitles(
                       showTitles: true,
                       reservedSize: 32,
-                      getTitlesWidget: (val, meta) => Text('${val.toInt()}%', style: TextStyle(color: _muted, fontSize: 9, fontWeight: FontWeight.bold)),
+                      getTitlesWidget: (val, meta) => Text('${val.toInt()}%', style: TextStyle(color: palette.secondary, fontSize: 12, fontWeight: FontWeight.bold)),
                     ),
                   ),
                   rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
@@ -1329,7 +1325,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                         if (idx >= 0 && idx < trend.length) {
                           return Padding(
                             padding: const EdgeInsets.only(top: 6),
-                            child: Text("Visit ${idx + 1}", style: TextStyle(color: _muted, fontSize: 9.5, fontWeight: FontWeight.bold)),
+                            child: Text("Visit ${idx + 1}", style: TextStyle(color: palette.secondary, fontSize: 9.5, fontWeight: FontWeight.bold)),
                           );
                         }
                         return const SizedBox();
@@ -1341,12 +1337,12 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                   LineChartBarData(
                     spots: List.generate(trend.length, (i) => FlSpot(i.toDouble(), trend[i])),
                     isCurved: true,
-                    color: _maroon,
+                    color: palette.brand,
                     barWidth: 3,
                     dotData: const FlDotData(show: true),
                     belowBarData: BarAreaData(
                       show: true,
-                      color: _maroon.withOpacity(0.06),
+                      color: palette.brand.withAlpha((255 * 0.06).round()),
                     ),
                   ),
                 ],
@@ -1359,6 +1355,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   }
 
   Widget _demographicsCard() {
+    final palette = context.palette;
     final ageData = _ageGroups;
     final genderData = _genders;
     final totalDemographics = genderData.values.reduce((a, b) => a + b).clamp(1, 99999);
@@ -1370,19 +1367,19 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("PATIENT DEMOGRAPHICS", style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text("PATIENT DEMOGRAPHICS", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
                   SizedBox(height: 2),
-                  Text("Caseload age & gender distributions", style: TextStyle(color: _muted, fontSize: 10)),
+                  Text("Caseload age & gender distributions", style: TextStyle(color: palette.secondary, fontSize: 12)),
                 ],
               ),
-              Icon(Icons.people_outline_rounded, color: _maroon, size: 20),
+              Icon(Icons.people_outline_rounded, color: palette.brand, size: 20),
             ],
           ),
           const Divider(height: 24),
-          const Text("AGE DISTRIBUTION", style: TextStyle(color: _muted, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 1.0)),
+          Text("AGE DISTRIBUTION", style: TextStyle(color: palette.secondary, fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1.0)),
           const SizedBox(height: 12),
           SizedBox(
             height: 100,
@@ -1404,7 +1401,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                         final keys = ageData.keys.toList();
                         final idx = val.toInt();
                         if (idx >= 0 && idx < keys.length) {
-                          return Text(keys[idx], style: TextStyle(color: _muted, fontSize: 10, fontWeight: FontWeight.bold));
+                          return Text(keys[idx], style: TextStyle(color: palette.secondary, fontSize: 12, fontWeight: FontWeight.bold));
                         }
                         return const SizedBox();
                       },
@@ -1418,13 +1415,13 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                     barRods: [
                       BarChartRodData(
                         toY: val.toDouble(),
-                        color: _gold,
+                        color: palette.gold,
                         width: 16,
                         borderRadius: BorderRadius.circular(4),
                         backDrawRodData: BackgroundBarChartRodData(
                           show: true,
                           toY: (ageData.values.reduce(math.max).toDouble() * 1.3).clamp(1.0, 9999.0),
-                          color: _border.withOpacity(0.2),
+                          color: palette.line.withAlpha((255 * 0.2).round()),
                         ),
                       ),
                     ],
@@ -1434,13 +1431,13 @@ class _AnalyticsPageState extends State<AnalyticsPage>
             ),
           ),
           const Divider(height: 24),
-          const Text("GENDER RATIOS", style: TextStyle(color: _muted, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 1.0)),
+          Text("GENDER RATIOS", style: TextStyle(color: palette.secondary, fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 1.0)),
           const SizedBox(height: 12),
-          _genderRow('Male', genderData['Male']!, totalDemographics, const Color(0xFF2B6CB0)),
+          _genderRow('Male', genderData['Male']!, totalDemographics, palette.tone(const Color(0xFF2B6CB0), palette.visualScore)),
           const SizedBox(height: 10),
-          _genderRow('Female', genderData['Female']!, totalDemographics, const Color(0xFFD53F8C)),
+          _genderRow('Female', genderData['Female']!, totalDemographics, palette.tone(const Color(0xFFD53F8C), palette.brand)),
           const SizedBox(height: 10),
-          _genderRow('Other', genderData['Other']!, totalDemographics, _muted),
+          _genderRow('Other', genderData['Other']!, totalDemographics, palette.secondary),
         ],
       ),
     );
@@ -1450,14 +1447,14 @@ class _AnalyticsPageState extends State<AnalyticsPage>
     final pct = val / total;
     return Row(
       children: [
-        SizedBox(width: 50, child: Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+        SizedBox(width: 50, child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
         Expanded(
           child: ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
               value: pct,
               minHeight: 8,
-              backgroundColor: _border.withOpacity(0.25),
+              backgroundColor: context.palette.line.withAlpha((255 * 0.25).round()),
               valueColor: AlwaysStoppedAnimation(color),
             ),
           ),
@@ -1466,13 +1463,14 @@ class _AnalyticsPageState extends State<AnalyticsPage>
         Container(
           width: 52,
           alignment: Alignment.centerRight,
-          child: Text("$val (${(pct * 100).round()}%)", style: TextStyle(color: _muted, fontSize: 11, fontWeight: FontWeight.bold)),
+          child: Text("$val (${(pct * 100).round()}%)", style: TextStyle(color: context.palette.secondary, fontSize: 12, fontWeight: FontWeight.bold)),
         ),
       ],
     );
   }
 
   Widget _riskFactorWeightageCard() {
+    final palette = context.palette;
     final weights = _riskFactorWeights;
     final keys = weights.keys.toList();
 
@@ -1483,15 +1481,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("CLINICAL FEATURE IMPORTANCE", style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text("CLINICAL FEATURE IMPORTANCE", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
                   SizedBox(height: 2),
-                  Text("Presence frequency in high-risk cases", style: TextStyle(color: _muted, fontSize: 10)),
+                  Text("Presence frequency in high-risk cases", style: TextStyle(color: palette.secondary, fontSize: 12)),
                 ],
               ),
-              Icon(Icons.assessment_outlined, color: _maroon, size: 20),
+              Icon(Icons.assessment_outlined, color: palette.brand, size: 20),
             ],
           ),
           const Divider(height: 24),
@@ -1507,7 +1505,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                       width: 100,
                       child: Text(
                         key,
-                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                       ),
                     ),
                     Expanded(
@@ -1516,8 +1514,8 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                         child: LinearProgressIndicator(
                           value: pct,
                           minHeight: 8,
-                          backgroundColor: _border.withOpacity(0.25),
-                          valueColor: const AlwaysStoppedAnimation(_maroon),
+                          backgroundColor: palette.line.withAlpha((255 * 0.25).round()),
+                          valueColor: AlwaysStoppedAnimation(palette.brand),
                         ),
                       ),
                     ),
@@ -1527,7 +1525,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                       child: Text(
                         "${(pct * 100).round()}%",
                         textAlign: TextAlign.right,
-                        style: TextStyle(color: _maroon, fontSize: 11, fontWeight: FontWeight.bold),
+                        style: TextStyle(color: palette.brand, fontSize: 12, fontWeight: FontWeight.bold),
                       ),
                     ),
                   ],
@@ -1541,6 +1539,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   }
 
   Widget _confidenceHistogramCard() {
+    final palette = context.palette;
     final bins = _confidenceBins;
     final keys = bins.keys.toList();
     final maxV = bins.values.reduce(math.max).toDouble().clamp(1.0, 99999.0);
@@ -1552,15 +1551,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("AI CONFIDENCE DISTRIBUTION", style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text("CLINICAL AGREEMENT DISTRIBUTION", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
                   SizedBox(height: 2),
-                  Text("Screening counts grouped by model certainty", style: TextStyle(color: _muted, fontSize: 10)),
+                  Text("Screening counts grouped by model certainty", style: TextStyle(color: palette.secondary, fontSize: 12)),
                 ],
               ),
-              Icon(Icons.analytics_outlined, color: _maroon, size: 20),
+              Icon(Icons.analytics_outlined, color: palette.brand, size: 20),
             ],
           ),
           const Divider(height: 24),
@@ -1583,7 +1582,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                       getTitlesWidget: (val, meta) {
                         final idx = val.toInt();
                         if (idx >= 0 && idx < keys.length) {
-                          return Text(keys[idx], style: TextStyle(color: _muted, fontSize: 10, fontWeight: FontWeight.bold));
+                          return Text(keys[idx], style: TextStyle(color: palette.secondary, fontSize: 12, fontWeight: FontWeight.bold));
                         }
                         return const SizedBox();
                       },
@@ -1597,7 +1596,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                     barRods: [
                       BarChartRodData(
                         toY: val.toDouble(),
-                        color: _gold,
+                        color: palette.gold,
                         width: 18,
                         borderRadius: BorderRadius.circular(4),
                       ),
@@ -1613,6 +1612,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   }
 
   Widget _habitCorrelationCard() {
+    final palette = context.palette;
     final data = _habitRiskCorrelation;
     final habits = data['Habits']!;
     final noHabits = data['No Habits']!;
@@ -1625,15 +1625,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("HABIT RISK CORRELATION", style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text("HABIT RISK CORRELATION", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
                   SizedBox(height: 2),
-                  Text("High vs Low/Int risk based on lifestyle habits", style: TextStyle(color: _muted, fontSize: 10)),
+                  Text("High vs Low/Int risk based on lifestyle habits", style: TextStyle(color: palette.secondary, fontSize: 12)),
                 ],
               ),
-              Icon(Icons.insights_rounded, color: _maroon, size: 20),
+              Icon(Icons.insights_rounded, color: palette.brand, size: 20),
             ],
           ),
           const Divider(height: 24),
@@ -1654,8 +1654,8 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                     sideTitles: SideTitles(
                       showTitles: true,
                       getTitlesWidget: (val, meta) {
-                        if (val == 0) return const Padding(padding: EdgeInsets.only(top: 6), child: Text("Has Habits", style: TextStyle(color: _muted, fontSize: 10, fontWeight: FontWeight.bold)));
-                        if (val == 1) return const Padding(padding: EdgeInsets.only(top: 6), child: Text("No Habits", style: TextStyle(color: _muted, fontSize: 10, fontWeight: FontWeight.bold)));
+                        if (val == 0) return Padding(padding: EdgeInsets.only(top: 6), child: Text("Has Habits", style: TextStyle(color: palette.secondary, fontSize: 12, fontWeight: FontWeight.bold)));
+                        if (val == 1) return Padding(padding: EdgeInsets.only(top: 6), child: Text("No Habits", style: TextStyle(color: palette.secondary, fontSize: 12, fontWeight: FontWeight.bold)));
                         return const SizedBox();
                       },
                     ),
@@ -1665,15 +1665,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                   BarChartGroupData(
                     x: 0,
                     barRods: [
-                      BarChartRodData(toY: habits[0].toDouble(), color: const Color(0xFFC62828), width: 14, borderRadius: BorderRadius.circular(4)),
-                      BarChartRodData(toY: habits[1].toDouble(), color: _gold, width: 14, borderRadius: BorderRadius.circular(4)),
+                      BarChartRodData(toY: habits[0].toDouble(), color: palette.high, width: 14, borderRadius: BorderRadius.circular(4)),
+                      BarChartRodData(toY: habits[1].toDouble(), color: palette.gold, width: 14, borderRadius: BorderRadius.circular(4)),
                     ],
                   ),
                   BarChartGroupData(
                     x: 1,
                     barRods: [
-                      BarChartRodData(toY: noHabits[0].toDouble(), color: const Color(0xFFC62828), width: 14, borderRadius: BorderRadius.circular(4)),
-                      BarChartRodData(toY: noHabits[1].toDouble(), color: _gold, width: 14, borderRadius: BorderRadius.circular(4)),
+                      BarChartRodData(toY: noHabits[0].toDouble(), color: palette.high, width: 14, borderRadius: BorderRadius.circular(4)),
+                      BarChartRodData(toY: noHabits[1].toDouble(), color: palette.gold, width: 14, borderRadius: BorderRadius.circular(4)),
                     ],
                   ),
                 ],
@@ -1684,9 +1684,9 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              _bulletIndicator(const Color(0xFFC62828), 'High Risk'),
+              _bulletIndicator(palette.high, 'High Risk'),
               const SizedBox(width: 20),
-              _bulletIndicator(_gold, 'Low/Int Risk'),
+              _bulletIndicator(palette.gold, 'Low/Int Risk'),
             ],
           ),
         ],
@@ -1699,12 +1699,13 @@ class _AnalyticsPageState extends State<AnalyticsPage>
       children: [
         Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
         const SizedBox(width: 6),
-        Text(label, style: TextStyle(color: _muted, fontSize: 10, fontWeight: FontWeight.bold)),
+        Text(label, style: TextStyle(color: context.palette.secondary, fontSize: 12, fontWeight: FontWeight.bold)),
       ],
     );
   }
 
   Widget _topSites() {
+    final palette = context.palette;
     final sorted = _sites.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     final top = sorted.take(5).toList();
     if (top.isEmpty) return const SizedBox();
@@ -1717,15 +1718,15 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("ANATOMICAL FREQUENCIES", style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text("ANATOMICAL FREQUENCIES", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
                   SizedBox(height: 2),
-                  Text("Ulcer occurrences by anatomical site", style: TextStyle(color: _muted, fontSize: 10)),
+                  Text("Ulcer occurrences by anatomical site", style: TextStyle(color: palette.secondary, fontSize: 12)),
                 ],
               ),
-              Icon(Icons.adjust_rounded, color: _maroon, size: 20),
+              Icon(Icons.adjust_rounded, color: palette.brand, size: 20),
             ],
           ),
           const Divider(height: 24),
@@ -1740,7 +1741,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(e.key, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                        Text('${e.value}', style: TextStyle(color: _maroon, fontSize: 12, fontWeight: FontWeight.w800)),
+                        Text('${e.value}', style: TextStyle(color: palette.brand, fontSize: 12, fontWeight: FontWeight.w800)),
                       ],
                     ),
                     const SizedBox(height: 6),
@@ -1748,8 +1749,8 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                       borderRadius: BorderRadius.circular(4),
                       child: LinearProgressIndicator(
                         value: e.value / maxV,
-                        backgroundColor: _maroon.withOpacity(0.08),
-                        valueColor: const AlwaysStoppedAnimation(_maroon),
+                        backgroundColor: palette.action.withAlpha((255 * 0.08).round()),
+                        valueColor: AlwaysStoppedAnimation(palette.brand),
                         minHeight: 6,
                       ),
                     ),
@@ -1764,6 +1765,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   }
 
   Widget _actionsCard() {
+    final palette = context.palette;
     final actions = _actionsDistribution;
     final total = actions.values.reduce((a, b) => a + b).clamp(1, 99999);
 
@@ -1774,23 +1776,23 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("CLINICAL ACTIONS LOG", style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text("CLINICAL ACTIONS LOG", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
                   SizedBox(height: 2),
-                  Text("Actions initiated following AI screenings", style: TextStyle(color: _muted, fontSize: 10)),
+                  Text("Actions initiated following AI screenings", style: TextStyle(color: palette.secondary, fontSize: 12)),
                 ],
               ),
-              Icon(Icons.assignment_turned_in_outlined, color: _maroon, size: 20),
+              Icon(Icons.assignment_turned_in_outlined, color: palette.brand, size: 20),
             ],
           ),
           const Divider(height: 24),
-          _actionProgressRow('Biopsy Referral', actions['Biopsy Referral']!, total, const Color(0xFFC62828)),
+          _actionProgressRow('Biopsy Referral', actions['Biopsy Referral']!, total, palette.high),
           const SizedBox(height: 10),
-          _actionProgressRow('Follow-up Review', actions['Follow-up']!, total, _gold),
+          _actionProgressRow('Follow-up Review', actions['Follow-up']!, total, palette.gold),
           const SizedBox(height: 10),
-          _actionProgressRow('Specialist Consult', actions['Routine Specialist']!, total, const Color(0xFF2E7D32)),
+          _actionProgressRow('Specialist Consult', actions['Routine Specialist']!, total, palette.low),
         ],
       ),
     );
@@ -1800,14 +1802,14 @@ class _AnalyticsPageState extends State<AnalyticsPage>
     final pct = val / total;
     return Row(
       children: [
-        SizedBox(width: 110, child: Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold))),
+        SizedBox(width: 110, child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
         Expanded(
           child: ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
               value: pct,
               minHeight: 8,
-              backgroundColor: _border.withOpacity(0.25),
+              backgroundColor: context.palette.line.withAlpha((255 * 0.25).round()),
               valueColor: AlwaysStoppedAnimation(color),
             ),
           ),
@@ -1816,13 +1818,14 @@ class _AnalyticsPageState extends State<AnalyticsPage>
         Container(
           width: 52,
           alignment: Alignment.centerRight,
-          child: Text("$val (${(pct * 100).round()}%)", style: TextStyle(color: _muted, fontSize: 11, fontWeight: FontWeight.bold)),
+          child: Text("$val (${(pct * 100).round()}%)", style: TextStyle(color: context.palette.secondary, fontSize: 12, fontWeight: FontWeight.bold)),
         ),
       ],
     );
   }
 
   Widget _savedAuditsTimelineLog() {
+    final palette = context.palette;
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1830,25 +1833,25 @@ class _AnalyticsPageState extends State<AnalyticsPage>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("AUDIT EXPORTS REGISTRY", style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
+                  Text("AUDIT EXPORTS REGISTRY", style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
                   SizedBox(height: 2),
-                  Text("Saved A4 clinical audit reports timeline", style: TextStyle(color: _muted, fontSize: 10)),
+                  Text("Saved A4 clinical audit reports timeline", style: TextStyle(color: palette.secondary, fontSize: 12)),
                 ],
               ),
-              Icon(Icons.history_edu_rounded, color: _maroon, size: 20),
+              Icon(Icons.history_edu_rounded, color: palette.brand, size: 20),
             ],
           ),
           const Divider(height: 16),
           if (_savedAudits.isEmpty)
-            const Center(
+            Center(
               child: Padding(
                 padding: EdgeInsets.symmetric(vertical: 16),
                 child: Text(
                   "No audit reports generated yet.",
-                  style: TextStyle(color: _muted, fontSize: 11, fontWeight: FontWeight.bold),
+                  style: TextStyle(color: palette.secondary, fontSize: 12, fontWeight: FontWeight.bold),
                 ),
               ),
             )
@@ -1866,17 +1869,17 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                 final String range = audit['range']?.toString() ?? 'ALL';
                 final int totalCases = (audit['totalCases'] as num?)?.toInt() ?? 0;
                 final int high = (audit['highCount'] as num?)?.toInt() ?? 0;
-                final double agreementVal = (audit['agreement'] as num?)?.toDouble() ?? 100.0;
+                final agreementVal = (audit['agreement'] as num?)?.toDouble();
 
                 return Row(
                   children: [
                     Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: _maroon.withOpacity(0.08),
+                        color: palette.brand.withAlpha((255 * 0.08).round()),
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(Icons.picture_as_pdf_rounded, color: _maroon, size: 18),
+                      child: Icon(Icons.picture_as_pdf_rounded, color: palette.brand, size: 18),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -1890,7 +1893,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                           const SizedBox(height: 2),
                           Text(
                             "$dateStr • $totalCases Cases audited",
-                            style: const TextStyle(color: _muted, fontSize: 9.5),
+                            style: TextStyle(color: palette.secondary, fontSize: 9.5),
                           ),
                         ],
                       ),
@@ -1900,12 +1903,12 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                       children: [
                         Text(
                           "$high High Risk",
-                          style: const TextStyle(color: Color(0xFFC62828), fontSize: 10, fontWeight: FontWeight.bold),
+                          style: TextStyle(color: palette.warningText, fontSize: 12, fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          "Consensus: ${agreementVal.toStringAsFixed(0)}%",
-                          style: const TextStyle(color: _gold, fontSize: 9, fontWeight: FontWeight.bold),
+                          agreementVal == null ? "No paired scores" : "Consensus: ${agreementVal.toStringAsFixed(0)}%",
+                          style: TextStyle(color: palette.gold, fontSize: 12, fontWeight: FontWeight.bold),
                         ),
                       ],
                     ),
@@ -1921,14 +1924,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
   Widget _card({required Widget child}) {
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _border),
-        boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 14, offset: const Offset(0, 4))
-        ],
-      ),
+      decoration: context.palette.panel,
       child: child,
     );
   }
@@ -2056,8 +2052,8 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                         crossAxisAlignment: pw.CrossAxisAlignment.start,
                         children: [
                           pw.Text(
-                            "SAVEETHA DENTAL COLLEGE & HOSPITALS",
-                            style: pw.TextStyle(color: const PdfColor.fromInt(0xFFC9A84C), fontSize: 10, fontWeight: pw.FontWeight.bold),
+                            "SAVEETHA DENTAL COLLEGE & HOSPITAL",
+                            style: pw.TextStyle(color: const PdfColor.fromInt(0xFFF9D99F), fontSize: 10, fontWeight: pw.FontWeight.bold),
                           ),
                           pw.SizedBox(height: 2),
                           pw.Text(
@@ -2115,7 +2111,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                     _pdfStatBox("High Risk Cases", highCount.toString()),
                     _pdfStatBox("Int. Risk Cases", medCount.toString()),
                     _pdfStatBox("Low Risk Cases", lowCount.toString()),
-                    _pdfStatBox("Consensus Rate", "${agreement.toStringAsFixed(0)}%"),
+                    _pdfStatBox("Consensus Rate", agreement == null ? "N/A" : "${agreement.toStringAsFixed(0)}%"),
                   ],
                 ),
                 pw.SizedBox(height: 20),
@@ -2145,7 +2141,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
                         pw.Text("AUDITING SYSTEM STAMP", style: pw.TextStyle(fontSize: 7, color: PdfColors.grey)),
-                        pw.Text("VERIFIED BY SDC CLINICAL GATEWAY", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: const PdfColor.fromInt(0xFFC9A84C))),
+                        pw.Text("Saveetha Oral Sentry", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: const PdfColor.fromInt(0xFFC9A84C))),
                       ],
                     ),
                     pw.Column(
@@ -2162,7 +2158,7 @@ class _AnalyticsPageState extends State<AnalyticsPage>
                 pw.SizedBox(height: 12),
                 pw.Container(height: 1, color: const PdfColor.fromInt(0xFF7B1E3A)),
                 pw.SizedBox(height: 4),
-                pw.Text("NOTE: This audit report is dynamically compiled from patient screening registries and certified with a secure cryptographic handshake signature.", style: pw.TextStyle(fontSize: 6, color: PdfColors.grey)),
+                pw.Text("This report summarizes the screening records available at export.", style: pw.TextStyle(fontSize: 6, color: PdfColors.grey)),
               ],
             );
           },

@@ -1,9 +1,7 @@
+import '../design.dart';
 import 'dart:async';
-import 'dart:convert';
-import 'dart:math' as math;
+import '../password_suggestion.dart';
 import 'package:flutter/material.dart';
-import 'package:crypto/crypto.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../db/local_db.dart';
 
 class WebForgotPasswordPage extends StatefulWidget {
@@ -30,17 +28,8 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
   bool _obscurePass = true;
   
   Timer? _countdownTimer;
-  int _secondsRemaining = 300; // 5 minutes expiry timer
+  int _secondsRemaining = 600; // 10 minutes expiry timer
 
-  static const Color _bg      = Color(0xFFFAF7F4);
-  static const Color _surface = Color(0xFFFFFFFF);
-  static const Color _maroon  = Color(0xFF7B1E3A);
-  static const Color _maroonL = Color(0xFF9E2D4F);
-  static const Color _gold    = Color(0xFFC9A84C);
-  static const Color _muted   = Color(0xFF9E8A8F);
-  static const Color _border  = Color(0xFFE8DDD8);
-  static const Color _text    = Color(0xFF1E0A10);
-  static const Color _red     = Color(0xFFC62828);
 
   late AnimationController _animCtrl;
   late Animation<double>   _fade;
@@ -49,7 +38,7 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
   void initState() {
     super.initState();
     _animCtrl = AnimationController(
-        duration: const Duration(milliseconds: 700), vsync: this)
+        duration: const Duration(milliseconds: 160), vsync: this)
       ..forward();
     _fade = CurvedAnimation(parent: _animCtrl, curve: Curves.easeOut);
   }
@@ -74,7 +63,7 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
   void _startCountdown() {
     _countdownTimer?.cancel();
     setState(() {
-      _secondsRemaining = 300;
+      _secondsRemaining = 600;
     });
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) {
@@ -100,48 +89,11 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
   }
 
   void _suggestPassphrase() {
-    final prefixes = ['Molar', 'Enamel', 'Crown', 'Pulp', 'Canine', 'Gingiva', 'Dentist', 'Cusp', 'Incisor', 'Maxilla', 'Mandible', 'Orthodontic'];
-    final connectors = ['Shield', 'Guard', 'Apex', 'Ridge', 'Arch', 'Root', 'Bite', 'Smile', 'SDC', 'Clinic', 'Oral', 'Ulcer'];
-    final math.Random random = math.Random();
-    
-    final pfx = prefixes[random.nextInt(prefixes.length)];
-    final conn = connectors[random.nextInt(connectors.length)];
-    final numVal = random.nextInt(900) + 100; // 100 to 999
-    final syms = ['!', '?', '#', '\$', '@', '*'];
-    final sym = syms[random.nextInt(6)];
-    
-    final suggestion = '$pfx-$conn-$numVal$sym';
+    final suggestion = suggestPassword();
     setState(() {
       _newPassCtrl.text = suggestion;
     });
-    _success('Suggested secure password generated!');
-  }
-
-  Future<bool> _isPasswordReused(String email, String password) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final key = 'history_${email.toLowerCase()}';
-      final history = prefs.getStringList(key) ?? [];
-      final hashed = sha256.convert(utf8.encode(password)).toString();
-      return history.contains(hashed);
-    } catch (_) {
-      return false;
-    }
-  }
-
-  Future<void> _savePasswordToHistory(String email, String password) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final key = 'history_${email.toLowerCase()}';
-      final history = prefs.getStringList(key) ?? [];
-      final hashed = sha256.convert(utf8.encode(password)).toString();
-      
-      history.insert(0, hashed);
-      if (history.length > 3) {
-        history.removeRange(3, history.length);
-      }
-      await prefs.setStringList(key, history);
-    } catch (_) {}
+    _success('Password suggestion added.');
   }
 
   String get _otpCode => _otpControllers.map((c) => c.text.trim()).join();
@@ -149,7 +101,7 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
   Future<void> _requestOtp() async {
     final email = _emailCtrl.text.trim();
     if (email.isEmpty || !RegExp(r'^[\w\.\-]+@gmail\.com$').hasMatch(email.toLowerCase())) {
-      _error('Only @gmail.com email addresses are allowed.'); return;
+      _error('Use a Gmail address ending in @gmail.com.'); return;
     }
     
     setState(() => _loading = true);
@@ -160,7 +112,7 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
       if (result['success'] == true) {
         setState(() => _otpSent = true);
         _startCountdown();
-        _success('Verification code sent to your Gmail!');
+        _success('If this address is registered, check Gmail for a code.');
       } else {
         _error(result['message'] as String? ?? 'Failed to send code.');
       }
@@ -174,29 +126,22 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
 
     if (otp.length != 6) { _error('Enter the 6-digit code sent to Gmail.'); return; }
     if (_secondsRemaining <= 0) { _error('Code has expired. Please request a new one.'); return; }
-    if (pass.length < 6) { _error('New password must be at least 6 characters.'); return; }
+    if (pass.runes.length < 12) { _error('New password must be at least 12 characters.'); return; }
     if (pass.contains(' ')) { _error('Password cannot contain spaces.'); return; }
     if (!pass.contains(RegExp(r'[A-Za-z]')) || !pass.contains(RegExp(r'[0-9]')) || !pass.contains(RegExp(r'[^A-Za-z0-9]'))) {
       _error('Password must contain letters, numbers, and a special character.'); return;
     }
 
-    final reused = await _isPasswordReused(email, pass);
-    if (reused) {
-      _error('Security Alert: Cannot reuse any of your last 3 passwords.');
-      return;
-    }
-
     setState(() => _loading = true);
-    final success = await LocalDb.instance.confirmPasswordReset(email, otp, pass);
+    final problem = await LocalDb.instance.confirmPasswordReset(email, otp, pass);
     
     if (mounted) {
       setState(() => _loading = false);
-      if (success) {
+      if (problem == null) {
         _countdownTimer?.cancel();
-        await _savePasswordToHistory(email, pass);
         setState(() => _completed = true);
       } else {
-        _error('Invalid code or expired request. Please try again.');
+        _error(problem);
       }
     }
   }
@@ -204,7 +149,7 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
   void _error(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(msg),
-      backgroundColor: _red,
+      backgroundColor: Sentry.high,
       behavior: SnackBarBehavior.floating,
       margin: const EdgeInsets.all(16),
     ));
@@ -213,7 +158,7 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
   void _success(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(msg),
-      backgroundColor: Colors.green,
+      backgroundColor: Sentry.low,
       behavior: SnackBarBehavior.floating,
       margin: const EdgeInsets.all(16),
     ));
@@ -221,101 +166,27 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.palette;
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: palette.paper,
       body: FadeTransition(
         opacity: _fade,
         child: Row(
           children: [
-            // Left Panel (Branding)
-            Expanded(
-              flex: 12,
-              child: Container(
-                color: _maroon,
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: Opacity(
-                        opacity: 0.05,
-                        child: GridPaper(
-                          color: _gold,
-                          interval: 60,
-                          subdivisions: 1,
-                        ),
-                      ),
-                    ),
-                    Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(48.0),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Container(
-                              width: 120,
-                              height: 120,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.white.withOpacity(0.08),
-                                border: Border.all(color: _gold.withOpacity(0.6), width: 2),
-                              ),
-                              child: const Icon(Icons.local_hospital_rounded, color: Colors.white, size: 60),
-                            ),
-                            const SizedBox(height: 32),
-                            const Text(
-                              'Reset Password',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 44,
-                                fontWeight: FontWeight.w200,
-                                letterSpacing: 6.0,
-                              ),
-                            ),
-                            Container(
-                              width: 80,
-                              height: 1.5,
-                              color: _gold.withOpacity(0.8),
-                              margin: const EdgeInsets.symmetric(vertical: 20),
-                            ),
-                            const Text(
-                              'Verification via Secure OTP Routing',
-                              style: TextStyle(
-                                color: Colors.white70,
-                                fontSize: 18,
-                                fontWeight: FontWeight.w300,
-                                letterSpacing: 2.0,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            if (MediaQuery.sizeOf(context).width >= 960 && MediaQuery.sizeOf(context).height > 480)
+              const Expanded(flex: 10, child: BrandPanel()),
             // Right Panel (Form)
             Expanded(
               flex: 11,
               child: Container(
-                color: _bg,
+                color: palette.paper,
                 child: Center(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(horizontal: 64, vertical: 48),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
                     child: Container(
                       constraints: const BoxConstraints(maxWidth: 480),
-                      padding: const EdgeInsets.all(40),
-                      decoration: BoxDecoration(
-                        color: _surface,
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(color: _border, width: 1),
-                        boxShadow: [
-                          BoxShadow(
-                            color: _maroon.withOpacity(0.05),
-                            blurRadius: 32,
-                            offset: const Offset(0, 8),
-                          ),
-                        ],
-                      ),
+                      padding: const EdgeInsets.all(20),
+                      decoration: palette.panel,
                       child: _completed ? _buildCompletedUI() : (_otpSent ? _buildOtpUI() : _buildEmailUI()),
                     ),
                   ),
@@ -329,13 +200,14 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
   }
 
   Widget _buildEmailUI() {
+    final palette = context.palette;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text('Forgot Password', style: TextStyle(color: _text, fontSize: 26, fontWeight: FontWeight.bold)),
+        Text('Forgot Password', style: palette.header),
         const SizedBox(height: 8),
-        const Text('Please enter your clinician Gmail to receive an OTP.', style: TextStyle(color: _muted, fontSize: 13.5)),
+        Text('Enter your registered Gmail address to receive a verification code.', style: TextStyle(color: palette.secondary, fontSize: 13.5)),
         const SizedBox(height: 32),
         _buildLabel('Email Address'),
         const SizedBox(height: 8),
@@ -353,7 +225,7 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
         Center(
           child: TextButton(
             onPressed: () => Navigator.pushReplacementNamed(context, '/login'),
-            child: const Text('Back to Login', style: TextStyle(color: _maroon, fontWeight: FontWeight.bold)),
+            child: Text('Back to Login', style: TextStyle(color: palette.brand, fontWeight: FontWeight.bold)),
           ),
         ),
       ],
@@ -361,19 +233,20 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
   }
 
   Widget _buildOtpUI() {
+    final palette = context.palette;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text('Enter Verification Code', style: TextStyle(color: _text, fontSize: 26, fontWeight: FontWeight.bold)),
+        Text('Enter verification code', style: palette.header),
         const SizedBox(height: 8),
-        Text('We sent a 6-digit code to ${_emailCtrl.text}.', style: const TextStyle(color: _muted, fontSize: 13)),
+        Text('Check the inbox for ${_emailCtrl.text}.', style: TextStyle(color: palette.secondary, fontSize: 13)),
         const SizedBox(height: 6),
         Row(
           children: [
-            const Icon(Icons.timer_outlined, color: _gold, size: 14),
+            Icon(Icons.timer_outlined, color: palette.gold, size: 14),
             const SizedBox(width: 6),
-            Text('Expires in ${_formatTime(_secondsRemaining)}', style: const TextStyle(color: _gold, fontSize: 12.5, fontWeight: FontWeight.bold)),
+            Text('Expires in ${_formatTime(_secondsRemaining)}', style: TextStyle(color: palette.wine, fontSize: 12.5, fontWeight: FontWeight.bold)),
           ],
         ),
         const SizedBox(height: 32),
@@ -391,7 +264,7 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
           obscure: _obscurePass,
           suffixIcon: GestureDetector(
             onTap: () => setState(() => _obscurePass = !_obscurePass),
-            child: Icon(_obscurePass ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: _muted, size: 18),
+            child: Icon(_obscurePass ? Icons.visibility_off_outlined : Icons.visibility_outlined, color: palette.secondary, size: 18),
           ),
           onSubmit: (_) => _confirmReset(),
         ),
@@ -399,8 +272,8 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
         Center(
           child: TextButton.icon(
             onPressed: _suggestPassphrase,
-            icon: const Icon(Icons.psychology_alt_outlined, size: 16, color: _maroon),
-            label: const Text('Suggest Secure Password', style: TextStyle(color: _maroon, fontWeight: FontWeight.bold, fontSize: 12)),
+            icon: Icon(Icons.psychology_alt_outlined, size: 16, color: palette.brand),
+            label: Text('Suggest Secure Password', style: TextStyle(color: palette.brand, fontWeight: FontWeight.bold, fontSize: 12)),
           ),
         ),
         const SizedBox(height: 24),
@@ -414,7 +287,7 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
                 _countdownTimer?.cancel();
               });
             },
-            child: const Text('Request New Code', style: TextStyle(color: _muted, fontWeight: FontWeight.bold)),
+            child: Text('Request New Code', style: TextStyle(color: palette.secondary, fontWeight: FontWeight.bold)),
           ),
         ),
       ],
@@ -431,9 +304,9 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
           child: const Icon(Icons.check_rounded, color: Colors.white, size: 40),
         ),
         const SizedBox(height: 24),
-        const Text('Password Reset Successful', style: TextStyle(color: _text, fontSize: 22, fontWeight: FontWeight.bold)),
+        Text('Password Reset Successful', style: TextStyle(color: context.palette.ink, fontSize: 22, fontWeight: FontWeight.bold)),
         const SizedBox(height: 10),
-        const Text('Your password has been successfully updated.', textAlign: TextAlign.center, style: TextStyle(color: _muted, fontSize: 13.5)),
+        Text('Your password has been successfully updated.', textAlign: TextAlign.center, style: TextStyle(color: context.palette.secondary, fontSize: 13.5)),
         const SizedBox(height: 32),
         _buildPrimaryButton(
           label: 'Continue to Login',
@@ -444,6 +317,7 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
   }
 
   Widget _buildOtpFields() {
+    final palette = context.palette;
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: List.generate(6, (index) {
@@ -455,14 +329,14 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
             focusNode: _otpFocusNodes[index],
             keyboardType: TextInputType.number,
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: _text),
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: palette.ink),
             maxLength: 1,
             decoration: InputDecoration(
               counterText: '',
-              fillColor: const Color(0xFFF7F3F0),
+              fillColor: palette.field,
               filled: true,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: _border)),
-              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _maroon)),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: palette.line)),
+              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: palette.brand)),
             ),
             onChanged: (val) {
               if (val.isNotEmpty && index < 5) {
@@ -479,7 +353,7 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
   }
 
   Widget _buildLabel(String text) => Text(text,
-      style: const TextStyle(color: _text, fontSize: 13,
+      style: TextStyle(color: context.palette.ink, fontSize: 13,
           fontWeight: FontWeight.bold, letterSpacing: 0.2));
 
   Widget _buildTextField({
@@ -499,10 +373,10 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
         return AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           decoration: BoxDecoration(
-            color: focused ? Colors.white : const Color(0xFFF7F3F0),
+            color: focused ? context.palette.surface : context.palette.field,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-                color: focused ? _maroon.withOpacity(0.5) : _border,
+                color: focused ? context.palette.brand.withAlpha((255 * 0.5).round()) : context.palette.line,
                 width: focused ? 1.5 : 1.0),
           ),
           child: TextField(
@@ -511,13 +385,13 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
             keyboardType: keyboardType,
             obscureText: obscure,
             onSubmitted: onSubmit,
-            style: const TextStyle(color: _text, fontSize: 14.5),
+            style: TextStyle(color: context.palette.ink, fontSize: 14.5),
             decoration: InputDecoration(
               hintText: hint,
-              hintStyle: TextStyle(color: _muted.withOpacity(0.55), fontSize: 14),
+              hintStyle: TextStyle(color: context.palette.secondary, fontSize: 14),
               prefixIcon: Padding(
                 padding: const EdgeInsets.only(left: 14, right: 10),
-                child: Icon(icon, size: 18, color: focused ? _maroon : _muted.withOpacity(0.65)),
+                child: Icon(icon, size: 18, color: focused ? context.palette.brand : context.palette.secondary),
               ),
               prefixIconConstraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               suffixIcon: suffixIcon != null ? Padding(padding: const EdgeInsets.only(right: 14), child: suffixIcon) : null,
@@ -531,6 +405,7 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
   }
 
   Widget _buildPrimaryButton({required String label, required VoidCallback action}) {
+    final palette = context.palette;
     return SizedBox(
       width: double.infinity,
       height: 52,
@@ -541,26 +416,26 @@ class _WebForgotPasswordPageState extends State<WebForgotPasswordPage>
           borderRadius: BorderRadius.circular(14),
           child: Ink(
             decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [_maroon, _maroonL],
+              gradient: LinearGradient(
+                colors: [palette.action, palette.actionEnd],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
               borderRadius: BorderRadius.circular(14),
               boxShadow: [
-                BoxShadow(color: _maroon.withOpacity(0.3), blurRadius: 16, offset: const Offset(0, 6)),
+                BoxShadow(color: palette.brand.withAlpha((255 * 0.3).round()), blurRadius: 16, offset: const Offset(0, 6)),
               ],
             ),
             child: Center(
               child: _loading
                   ? const SizedBox(width: 22, height: 22,
-                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.0))
+                      child: EqualizerBars(color: Colors.white, semanticsLabel: 'Processing request'))
                   : Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Text(label,
+                        Flexible(child: Text(label,
                             style: const TextStyle(color: Colors.white,
-                                fontSize: 15, fontWeight: FontWeight.bold)),
+                                fontSize: 15, fontWeight: FontWeight.bold))),
                         const SizedBox(width: 8),
                         const Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 16),
                       ],

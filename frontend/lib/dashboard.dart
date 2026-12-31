@@ -1,32 +1,25 @@
+import 'dashboard_panels.dart';
+import 'design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'dart:io';
-import 'dart:convert';
 import 'db/local_db.dart';
 import 'db/session.dart';
-import 'dart:ui' as ui;
 import 'package:shared_preferences/shared_preferences.dart';
 
 class DashboardPage extends StatefulWidget {
-  const DashboardPage({super.key});
+  const DashboardPage({super.key, this.onHistory});
+  final VoidCallback? onHistory;
 
   @override
   State<DashboardPage> createState() => _DashboardPageState();
 }
 
 class _DashboardPageState extends State<DashboardPage> {
-  List<Map<String, dynamic>> _allCases = [];
-  List<Map<String, dynamic>> _uniquePatients = [];
-  bool _loading = true;
-  
-  // ── Surgical Luxury Palette ────────────────────────────────────────────────
-  static const Color _primary   = Color(0xFF7B1E3A); // Brand Maroon
-  static const Color _depth     = Color(0xFF5C1028); // Deep Maroon
-  static const Color _accent    = Color(0xFFC9A84C); // Warm Gold
-  static const Color _bg        = Color(0xFFFAF7F4); // Ivory Background
-  static const Color _surface   = Color(0xFFFFFFFF); // Pure White
-  static const Color _text      = Color(0xFF1E0A10); // Near-black Maroon
-  static const Color _muted     = Color(0xFF9E8A8F); // Warm Muted Text
+  PatientOverview? _overview;
+  bool _loadFailed = false;
+  int _loadId = 0;
+  PatientFilter _filter = PatientFilter.all;
 
   bool _compactView = false;
   List<String> _dismissedNotifications = [];
@@ -39,29 +32,35 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _loadCases() async {
+    final id = ++_loadId;
+    if (_loadFailed && mounted) setState(() => _loadFailed = false);
+    if (!mounted) return;
     final prefs = await SharedPreferences.getInstance();
     final compact = prefs.getBool('pref_compact_view') ?? false;
-    final cases = await LocalDb.instance.getCases(Session.instance.doctorId);
-    
-    // Load dismissed notifications list
-    final dismissedList = prefs.getStringList('pref_dismissed_notifications') ?? [];
-    
-    // Deduplicate to find Unique Patients (latest case for each)
-    final Map<String, Map<String, dynamic>> uniqueMap = {};
-    for (var c in cases) {
-      final pid = c['patient_id']?.toString() ?? 'unknown';
-      if (!uniqueMap.containsKey(pid)) {
-        uniqueMap[pid] = c;
+    final List<Map<String, dynamic>> cases;
+    try {
+      cases = await LocalDb.instance.getCases(
+        Session.instance.doctorId,
+        reportFailure: true,
+      );
+    } on FormatException {
+      if (mounted && id == _loadId) {
+        setState(() => _loadFailed = true);
       }
+      return;
     }
+    if (!mounted || id != _loadId) return;
 
-    final uniquePatients = uniqueMap.values.toList();
+    // Load dismissed notifications list
+    final dismissedList =
+        prefs.getStringList('pref_dismissed_notifications') ?? [];
 
+    final overview = PatientOverview(cases);
     // Dynamically generate clinician notifications
     final List<Map<String, dynamic>> notifications = [];
 
     // 1. High Risk Case Alerts
-    for (final c in uniquePatients) {
+    for (final c in overview.patients) {
       final risk = (c['risk_category'] ?? '').toString();
       final caseId = c['id']?.toString() ?? '';
       final patientName = c['patient_name'] ?? 'Anonymous';
@@ -71,76 +70,20 @@ class _DashboardPageState extends State<DashboardPage> {
         notifications.add({
           'key': key,
           'type': 'high_risk',
-          'title': 'Urgent: High Risk Case',
-          'body': 'Biopsy recommendation and follow-up needed for $patientName.',
+          'title': 'High risk',
+          'body': 'Review the assessment for $patientName.',
           'icon': Icons.warning_rounded,
-          'color': Colors.red,
           'caseId': c['id'],
         });
       }
     }
 
-    // 2. Milestones Alerts
-    final totalCasesCount = uniquePatients.length;
-    final highCasesCount = uniquePatients.where((c) =>
-        (c['risk_category'] ?? '').toString().toUpperCase().contains('HIGH')).length;
-
-    final hasBronze = totalCasesCount >= 1;
-    final hasSilver = totalCasesCount >= 5;
-    final hasGold = highCasesCount >= 2;
-
-    if (hasBronze && !dismissedList.contains('milestone_rookie')) {
-      notifications.add({
-        'key': 'milestone_rookie',
-        'type': 'milestone',
-        'title': 'Milestone Achieved',
-        'body': 'Unlocked: "Screening Rookie" milestone badge is active.',
-        'icon': Icons.shield_outlined,
-        'color': const Color(0xFFCD7F32), // Bronze
-      });
-    }
-    if (hasSilver && !dismissedList.contains('milestone_veteran')) {
-      notifications.add({
-        'key': 'milestone_veteran',
-        'type': 'milestone',
-        'title': 'Milestone Achieved',
-        'body': 'Unlocked: "Diagnostic Veteran" milestone badge is active.',
-        'icon': Icons.emoji_events_outlined,
-        'color': const Color(0xFFC0C0C0), // Silver
-      });
-    }
-    if (hasGold && !dismissedList.contains('milestone_sentinel')) {
-      notifications.add({
-        'key': 'milestone_sentinel',
-        'type': 'milestone',
-        'title': 'Milestone Achieved',
-        'body': 'Unlocked: "Risk Sentinel" milestone badge is active.',
-        'icon': Icons.local_fire_department_outlined,
-        'color': _accent,
-      });
-    }
-
-    // 3. Cloud Database Status Alert
-    final latency = await LocalDb.instance.pingServer();
-    if (latency != null && !dismissedList.contains('sync_online')) {
-      notifications.add({
-        'key': 'sync_online',
-        'type': 'sync',
-        'title': 'Clinical Portal Connected',
-        'body': 'Successfully connected to PostgreSQL FastAPI backend (latency: ${latency}ms).',
-        'icon': Icons.cloud_done_rounded,
-        'color': Colors.green,
-      });
-    }
-
     if (mounted) {
       setState(() {
         _compactView = compact;
-        _allCases = cases;
-        _uniquePatients = uniquePatients;
+        _overview = overview;
         _dismissedNotifications = dismissedList;
         _activeNotifications = notifications;
-        _loading = false;
       });
     }
   }
@@ -163,6 +106,7 @@ class _DashboardPageState extends State<DashboardPage> {
   void _showNotificationsBottomSheet() {
     showModalBottomSheet(
       context: context,
+      sheetAnimationStyle: SentryMotion.sheet(context),
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (BuildContext context) {
@@ -170,8 +114,8 @@ class _DashboardPageState extends State<DashboardPage> {
           builder: (context, setModalState) {
             return Container(
               height: MediaQuery.of(context).size.height * 0.6,
-              decoration: const BoxDecoration(
-                color: _bg,
+              decoration: BoxDecoration(
+                color: context.palette.paper,
                 borderRadius: BorderRadius.only(
                   topLeft: Radius.circular(24),
                   topRight: Radius.circular(24),
@@ -181,9 +125,12 @@ class _DashboardPageState extends State<DashboardPage> {
                 children: [
                   // Header
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                    decoration: const BoxDecoration(
-                      color: _primary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 16,
+                    ),
+                    decoration: BoxDecoration(
+                      color: context.palette.action,
                       borderRadius: BorderRadius.only(
                         topLeft: Radius.circular(24),
                         topRight: Radius.circular(24),
@@ -192,9 +139,13 @@ class _DashboardPageState extends State<DashboardPage> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Row(
+                        Row(
                           children: [
-                            Icon(Icons.notifications_rounded, color: _accent, size: 20),
+                            Icon(
+                              Icons.notifications_rounded,
+                              color: context.palette.gold,
+                              size: 20,
+                            ),
                             SizedBox(width: 10),
                             Text(
                               "CLINICAL ALERTS",
@@ -209,12 +160,16 @@ class _DashboardPageState extends State<DashboardPage> {
                         ),
                         IconButton(
                           onPressed: () => Navigator.pop(context),
-                          icon: const Icon(Icons.close, color: Colors.white70, size: 20),
+                          icon: const Icon(
+                            Icons.close,
+                            color: Colors.white70,
+                            size: 20,
+                          ),
                         ),
                       ],
                     ),
                   ),
-                  
+
                   // Body
                   Expanded(
                     child: _activeNotifications.isEmpty
@@ -222,11 +177,21 @@ class _DashboardPageState extends State<DashboardPage> {
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Icon(Icons.notifications_off_rounded, color: _muted.withOpacity(0.3), size: 48),
+                                Icon(
+                                  Icons.notifications_off_rounded,
+                                  color: context.palette.secondary.withAlpha(
+                                    (255 * 0.3).round(),
+                                  ),
+                                  size: 48,
+                                ),
                                 const SizedBox(height: 12),
-                                const Text(
+                                Text(
                                   "No active notifications",
-                                  style: TextStyle(color: _muted, fontSize: 13, fontWeight: FontWeight.bold),
+                                  style: TextStyle(
+                                    color: context.palette.secondary,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
                               ],
                             ),
@@ -234,7 +199,8 @@ class _DashboardPageState extends State<DashboardPage> {
                         : ListView.separated(
                             padding: const EdgeInsets.symmetric(vertical: 16),
                             itemCount: _activeNotifications.length,
-                            separatorBuilder: (context, index) => const Divider(height: 1),
+                            separatorBuilder: (context, index) =>
+                                const Divider(height: 1),
                             itemBuilder: (context, index) {
                               final item = _activeNotifications[index];
                               return Dismissible(
@@ -243,7 +209,10 @@ class _DashboardPageState extends State<DashboardPage> {
                                   color: Colors.red,
                                   alignment: Alignment.centerRight,
                                   padding: const EdgeInsets.only(right: 20),
-                                  child: const Icon(Icons.delete_sweep_rounded, color: Colors.white),
+                                  child: const Icon(
+                                    Icons.delete_sweep_rounded,
+                                    color: Colors.white,
+                                  ),
                                 ),
                                 direction: DismissDirection.endToStart,
                                 onDismissed: (direction) async {
@@ -255,31 +224,57 @@ class _DashboardPageState extends State<DashboardPage> {
                                   leading: Container(
                                     padding: const EdgeInsets.all(8),
                                     decoration: BoxDecoration(
-                                      color: (item['color'] as Color).withOpacity(0.1),
+                                      color: context.palette
+                                          .tone(
+                                            Colors.red,
+                                            context.palette.high,
+                                          )
+                                          .withAlpha((255 * 0.1).round()),
                                       shape: BoxShape.circle,
                                     ),
-                                    child: Icon(item['icon'] as IconData, color: item['color'] as Color, size: 20),
+                                    child: Icon(
+                                      item['icon'] as IconData,
+                                      color: context.palette.tone(
+                                        Colors.red,
+                                        context.palette.high,
+                                      ),
+                                      size: 20,
+                                    ),
                                   ),
                                   title: Text(
                                     item['title'] as String,
-                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: _text),
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                      color: context.palette.ink,
+                                    ),
                                   ),
                                   subtitle: Padding(
                                     padding: const EdgeInsets.only(top: 4),
                                     child: Text(
                                       item['body'] as String,
-                                      style: const TextStyle(fontSize: 11, color: _muted, height: 1.3),
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: context.palette.secondary,
+                                        height: 1.3,
+                                      ),
                                     ),
                                   ),
-                                  trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 12, color: _muted),
+                                  trailing: Icon(
+                                    Icons.arrow_forward_ios_rounded,
+                                    size: 12,
+                                    color: context.palette.secondary,
+                                  ),
                                   onTap: () {
-                                    Navigator.pop(context); // Close bottom sheet
+                                    Navigator.pop(
+                                      context,
+                                    ); // Close bottom sheet
                                     if (item['type'] == 'high_risk') {
-                                      Navigator.pushNamed(context, '/case_detail', arguments: item['caseId']).then((_) {
-                                        _loadCases();
-                                      });
-                                    } else if (item['type'] == 'milestone') {
-                                      Navigator.pushNamed(context, '/profile').then((_) {
+                                      Navigator.pushNamed(
+                                        context,
+                                        '/case_detail',
+                                        arguments: item['caseId'],
+                                      ).then((_) {
                                         _loadCases();
                                       });
                                     }
@@ -300,285 +295,100 @@ class _DashboardPageState extends State<DashboardPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        Scaffold(
-          backgroundColor: _bg,
-          body: CustomScrollView(
-            physics: const BouncingScrollPhysics(),
-            slivers: [
-              _buildAppBar(),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
+    final palette = context.palette;
+    final patients =
+        _overview?.patients.where(_filter.includes).take(5).toList() ?? [];
+    return Scaffold(
+      backgroundColor: palette.paper,
+      body: EqualizerRefresh(
+        onRefresh: _loadCases,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            _buildAppBar(),
+            SliverToBoxAdapter(
+              child: Center(
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 1160),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const SizedBox(height: 24),
-                      _buildDoctorGreeting(),
-                      const SizedBox(height: 24),
-                      _buildNewCaseCTA(),
-                      const SizedBox(height: 32),
-                      _buildStatsRow(),
-                      const SizedBox(height: 32),
-                      _buildSectionTitle("RECENT ASSESSMENTS"),
-                      const SizedBox(height: 16),
-                      _buildRecentList(),
-                      const SizedBox(height: 40),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          bottomNavigationBar: null,
-        ),
-      ],
-    );
-  }
-
-  // ── COMPONENTS ─────────────────────────────────────────────────────────────
-
-  Widget _buildAppBar() {
-    return SliverAppBar(
-      expandedHeight: 140,
-      pinned: true,
-      backgroundColor: _primary,
-      elevation: 0,
-      automaticallyImplyLeading: false,
-      flexibleSpace: FlexibleSpaceBar(
-        background: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [_depth, _primary],
-            ),
-          ),
-          child: Stack(
-            children: [
-              Positioned(
-                right: -30,
-                top: -20,
-                child: Icon(Icons.medical_services_outlined, 
-                  color: Colors.white.withOpacity(0.05), size: 180),
-              ),
-              SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _getGreeting(),
-                                style: TextStyle(
-                                  color: Colors.white.withOpacity(0.7),
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: 1.2,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                "DR. ${Session.instance.displayName.toUpperCase()}",
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 0.5,
-                                ),
-                              ),
-                              Text(
-                                _getFormattedDate(),
-                                style: TextStyle(
-                                  color: Colors.white.withOpacity(0.5),
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w400,
-                                ),
-                              ),
-                            ],
+                      if (!_loadFailed)
+                        DashboardPanels(
+                          overview: _overview,
+                          selected: _filter,
+                          onFilter: (filter) =>
+                              setState(() => _filter = filter),
+                          onNewCase: () => _open('/new_case'),
+                        ),
+                      const SizedBox(height: 18),
+                      DashboardListHeading(
+                        title: 'Recent assessments',
+                        filter: _filter,
+                        clear: _clearFilter,
+                        action: TextButton(
+                          onPressed:
+                              widget.onHistory ?? () => _open('/history'),
+                          child: const Text(
+                            'View all',
+                            style: TextStyle(fontWeight: FontWeight.w600),
                           ),
-                          Row(
-                            children: [
-                              Stack(
-                                children: [
-                                  Semantics(
-                                    label: "Notifications",
-                                    button: true,
-                                    child: IconButton(
-                                      icon: const Icon(Icons.notifications_none_rounded, color: Colors.white70, size: 24),
-                                      onPressed: _showNotificationsBottomSheet,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      DecoratedBox(
+                        decoration: palette.panel,
+                        child: Material(
+                          color: Colors.transparent,
+                          borderRadius: BorderRadius.circular(22),
+                          clipBehavior: Clip.antiAlias,
+                          child: _loadFailed
+                              ? DashboardRetry(retry: _loadCases)
+                              : _overview == null
+                              ? const Padding(
+                                  padding: EdgeInsets.all(24),
+                                  child: Center(
+                                    child: EqualizerBars(
+                                      semanticsLabel: 'Loading assessments',
                                     ),
                                   ),
-                                  if (_activeNotifications.isNotEmpty)
-                                    Positioned(
-                                      right: 8,
-                                      top: 8,
-                                      child: Container(
-                                        padding: const EdgeInsets.all(3),
-                                        decoration: const BoxDecoration(
-                                          color: _accent,
-                                          shape: BoxShape.circle,
+                                )
+                              : patients.isEmpty
+                              ? DashboardEmpty(
+                                  filtered: _filter != PatientFilter.all,
+                                  clear: _clearFilter,
+                                )
+                              : Column(
+                                  children: [
+                                    for (final (index, patient)
+                                        in patients.indexed) ...[
+                                      if (index > 0)
+                                        Divider(
+                                          height: 1,
+                                          indent: 16,
+                                          endIndent: 16,
+                                          color: palette.line,
                                         ),
-                                        constraints: const BoxConstraints(
-                                          minWidth: 14,
-                                          minHeight: 14,
-                                        ),
-                                        child: Text(
-                                          '${_activeNotifications.length}',
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 8,
-                                            fontWeight: FontWeight.bold,
+                                      Builder(
+                                        builder: (rowContext) => PressSurface(
+                                          scale: .99,
+                                          lift: 1,
+                                          child: _buildRecentCard(
+                                            rowContext,
+                                            patient,
                                           ),
-                                          textAlign: TextAlign.center,
                                         ),
                                       ),
-                                    ),
-                                ],
-                              ),
-                              Semantics(
-                                label: "Doctor Profile",
-                                button: true,
-                                child: GestureDetector(
-                                  onTap: () => Navigator.pushNamed(context, '/profile').then((_) {
-                                    if (mounted) setState(() {});
-                                  }),
-                                  child: Container(
-                                    width: 40,
-                                    height: 40,
-                                    decoration: BoxDecoration(
-                                      color: _accent.withOpacity(0.2),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: ClipOval(
-                                      child: _buildDoctorAvatar(),
-                                    ),
-                                  ),
+                                    ],
+                                  ],
                                 ),
-                              ),
-                            ],
-                          ),
-                        ],
+                        ),
                       ),
                     ],
                   ),
                 ),
               ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  String _getGreeting() {
-    final hour = DateTime.now().hour;
-    if (hour < 12) return "GOOD MORNING";
-    if (hour < 17) return "GOOD AFTERNOON";
-    return "GOOD EVENING";
-  }
-
-  String _getFormattedDate() {
-    final now = DateTime.now();
-    final months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-    final days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-    return "${days[now.weekday % 7]}, ${months[now.month - 1]} ${now.day}";
-  }
-
-  Widget _buildDoctorGreeting() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _accent.withOpacity(0.2)),
-      ),
-      child: const Row(
-        children: [
-          Icon(Icons.auto_awesome, color: _accent, size: 16),
-          SizedBox(width: 10),
-          Text(
-            "AI SYSTEM ONLINE",
-            style: TextStyle(
-              color: _accent,
-              fontSize: 10,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 2.0,
-            ),
-          ),
-          Spacer(),
-          Icon(Icons.check_circle, color: Colors.green, size: 14),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildNewCaseCTA() {
-    return GestureDetector(
-      onTap: () => Navigator.pushNamed(context, '/new_case').then((_) => _loadCases()),
-      child: Container(
-        height: 100,
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [_primary, _depth],
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-          ),
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: _primary.withOpacity(0.3),
-              blurRadius: 24,
-              offset: const Offset(0, 12),
-            ),
-          ],
-        ),
-        child: Stack(
-          children: [
-            Positioned(
-              right: -20,
-              top: -20,
-              child: Icon(Icons.add_circle, color: Colors.white.withOpacity(0.05), size: 140),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          "New Case Assessment",
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        SizedBox(height: 4),
-                        Text(
-                          "Begin AI diagnostic scoring",
-                          style: TextStyle(
-                            color: Colors.white70,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w400,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(Icons.arrow_forward_ios_rounded, color: _accent, size: 20),
-                ],
-              ),
             ),
           ],
         ),
@@ -586,109 +396,119 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  Widget _buildStatsRow() {
-    final highCount = _uniquePatients.where((c) => (c['risk_category'] ?? '').toString().contains('High')).length;
-    final medCount  = _uniquePatients.where((c) => (c['risk_category'] ?? '').toString().contains('Intermediate')).length;
+  void _clearFilter() => setState(() => _filter = PatientFilter.all);
 
-    return Row(
+  Future<void> _open(String route, {Object? arguments}) async {
+    await Navigator.pushNamed(context, route, arguments: arguments);
+    if (mounted) await _loadCases();
+  }
+
+  Widget _buildAppBar() => SliverAppBar(
+    pinned: true,
+    automaticallyImplyLeading: false,
+    backgroundColor: context.palette.paper,
+    surfaceTintColor: Colors.transparent,
+    foregroundColor: context.palette.brand,
+    toolbarHeight: 84,
+    titleSpacing: 20,
+    title: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildStatPill("PATIENTS", _uniquePatients.length.toString(), _primary),
-        const SizedBox(width: 8),
-        _buildStatPill("CASES", _allCases.length.toString(), _muted),
-        const SizedBox(width: 8),
-        _buildStatPill("HIGH RISK", highCount.toString(), Colors.red),
-        const SizedBox(width: 8),
-        _buildStatPill("FOLLOW-UP", medCount.toString(), Colors.orange),
-      ],
-    );
-  }
-
-  Widget _buildStatPill(String label, String value, Color color) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        decoration: BoxDecoration(
-          color: _surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: color.withOpacity(0.2)),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            'Saveetha Oral Sentry',
+            style: TextStyle(
+              fontSize: 20,
+              color: context.palette.brand,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -.6,
+            ),
+          ),
         ),
-        child: Column(
-          children: [
-            Text(value, style: TextStyle(color: color, fontSize: 16, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 2),
-            Text(label, style: TextStyle(color: _muted, fontSize: 7, fontWeight: FontWeight.w800, letterSpacing: 1.0)),
-          ],
+        const SizedBox(height: 3),
+        Text(
+          clinicianGreeting(Session.instance.displayName),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 14,
+            color: context.palette.secondary,
+            fontWeight: FontWeight.w400,
+          ),
+        ),
+      ],
+    ),
+    actions: [
+      IconButton(
+        tooltip: 'Notifications',
+        onPressed: _showNotificationsBottomSheet,
+        icon: Badge.count(
+          count: _activeNotifications.length,
+          isLabelVisible: _activeNotifications.isNotEmpty,
+          child: const Icon(Icons.notifications_outlined),
         ),
       ),
-    );
-  }
+      IconButton(
+        tooltip: 'Profile',
+        onPressed: () => _open('/profile'),
+        icon: SizedBox.square(
+          dimension: 40,
+          child: DecoratedBox(
+            decoration: const BoxDecoration(
+              color: Sentry.champagne,
+              shape: BoxShape.circle,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(2),
+              child: ClipOval(child: _buildDoctorAvatar()),
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(width: 10),
+    ],
+  );
 
-  Widget _buildRecentList() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_uniquePatients.isEmpty) return const Center(child: Text("No assessments yet", style: TextStyle(color: _muted)));
-
-    return Column(
-      children: _uniquePatients.take(5).map((c) => _buildRecentCard(c)).toList(),
-    );
-  }
-
-  Widget _buildRecentCard(Map<String, dynamic> c) {
-    final String risk = (c['risk_category'] ?? 'Low').toString();
-    final Color riskColor = risk.contains('High') ? Colors.red : (risk.contains('Intermediate') ? Colors.orange : Colors.green);
-
+  Widget _buildRecentCard(BuildContext rowContext, Map<String, dynamic> c) {
+    final name = c['patient_name']?.toString() ?? 'Anonymous';
+    final risk = c['risk_category']?.toString() ?? 'Pending';
+    final clinician = c['doctor_name']?.toString() ?? 'Unknown';
     return InkWell(
-      onTap: () => Navigator.pushNamed(context, '/case_detail', arguments: c['id']).then((_) => _loadCases()),
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        margin: EdgeInsets.only(bottom: _compactView ? 6 : 12),
-        padding: EdgeInsets.symmetric(horizontal: 16, vertical: _compactView ? 8 : 16),
-        decoration: BoxDecoration(
-          color: _surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: _text.withOpacity(0.05)),
+      onTap: () {
+        SentryMotion.select(rowContext);
+        _open(
+          '/case_detail',
+          arguments: CaseOpening.fromRow(rowContext, c['id'] as int),
+        );
+      },
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: _compactView ? 10 : 16,
         ),
         child: Row(
           children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: _bg,
-                shape: BoxShape.circle,
-              ),
+            SizedBox.square(
+              dimension: 40,
               child: ClipOval(
-                child: _buildPatientAvatar(c['patient_photo']),
+                child: _buildPatientAvatar(c['patient_photo'], name),
               ),
             ),
-            const SizedBox(width: 16),
+            const SizedBox(width: 12),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(c['patient_name'] ?? "Anonymous", style: const TextStyle(color: _text, fontSize: 14, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Text("ID: ${c['patient_id']}", style: const TextStyle(color: _muted, fontSize: 10)),
-                      const SizedBox(width: 8),
-                      Container(width: 3, height: 3, decoration: const BoxDecoration(color: _muted, shape: BoxShape.circle)),
-                      const SizedBox(width: 8),
-                      Text("Dr. ${c['doctor_name'] ?? 'Unknown'}", style: TextStyle(color: _primary.withOpacity(0.7), fontSize: 10, fontWeight: FontWeight.w500)),
-                    ],
-                  ),
-                ],
+              child: AssessmentSummary(
+                name: name,
+                patientId: '${c['patient_id']}',
+                clinician: clinician,
+                risk: risk,
               ),
             ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: riskColor.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                risk.toUpperCase(),
-                style: TextStyle(color: riskColor, fontSize: 9, fontWeight: FontWeight.w800, letterSpacing: 1.0),
-              ),
+            const SizedBox(width: 6),
+            Icon(
+              Icons.chevron_right_rounded,
+              color: context.palette.secondary,
+              size: 20,
             ),
           ],
         ),
@@ -696,21 +516,9 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  Widget _buildSectionTitle(String title) {
-    return Text(
-      title,
-      style: const TextStyle(
-        color: _muted,
-        fontSize: 10,
-        fontWeight: FontWeight.w800,
-        letterSpacing: 3.5,
-      ),
-    );
-  }
-
-  Widget _buildPatientAvatar(String? photo) {
+  Widget _buildPatientAvatar(String? photo, String name) {
     if (photo == null || photo.isEmpty) {
-      return const Icon(Icons.person_outline, color: _muted);
+      return DashboardInitials(name);
     }
     if (photo.startsWith('/static') || photo.startsWith('http')) {
       final String fullUrl = photo.startsWith('http')
@@ -720,14 +528,17 @@ class _DashboardPageState extends State<DashboardPage> {
         fullUrl,
         headers: const {'Bypass-Tunnel-Reminder': 'true'},
         fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) =>
-            const Icon(Icons.person_outline, color: _muted),
+        errorBuilder: (context, error, stackTrace) => DashboardInitials(name),
         loadingBuilder: (context, child, loadingProgress) {
           if (loadingProgress == null) return child;
-          return const Center(
+          return Center(
             child: SizedBox(
-              width: 14, height: 14,
-              child: CircularProgressIndicator(strokeWidth: 1.5, color: _primary),
+              width: 14,
+              height: 14,
+              child: EqualizerBars(
+                color: context.palette.brand,
+                semanticsLabel: 'Loading photo',
+              ),
             ),
           );
         },
@@ -735,14 +546,14 @@ class _DashboardPageState extends State<DashboardPage> {
     } else if (!kIsWeb && File(photo).existsSync()) {
       return Image.file(File(photo), fit: BoxFit.cover);
     } else {
-      return const Icon(Icons.person_outline, color: _muted);
+      return DashboardInitials(name);
     }
   }
 
   Widget _buildDoctorAvatar() {
     final path = Session.instance.photoPath;
     if (path == null || path.isEmpty) {
-      return const Icon(Icons.person_rounded, color: _accent, size: 22);
+      return DashboardInitials(Session.instance.displayName);
     }
     if (path.startsWith('/static') || path.startsWith('http')) {
       final String fullUrl = path.startsWith('http')
@@ -753,13 +564,17 @@ class _DashboardPageState extends State<DashboardPage> {
         headers: const {'Bypass-Tunnel-Reminder': 'true'},
         fit: BoxFit.cover,
         errorBuilder: (context, error, stackTrace) =>
-            const Icon(Icons.person_rounded, color: _accent, size: 22),
+            DashboardInitials(Session.instance.displayName),
         loadingBuilder: (context, child, loadingProgress) {
           if (loadingProgress == null) return child;
-          return const Center(
+          return Center(
             child: SizedBox(
-              width: 14, height: 14,
-              child: CircularProgressIndicator(strokeWidth: 1.5, color: _accent),
+              width: 14,
+              height: 14,
+              child: EqualizerBars(
+                color: context.palette.gold,
+                semanticsLabel: 'Loading photo',
+              ),
             ),
           );
         },
@@ -767,7 +582,52 @@ class _DashboardPageState extends State<DashboardPage> {
     } else if (!kIsWeb && File(path).existsSync()) {
       return Image.file(File(path), fit: BoxFit.cover);
     } else {
-      return const Icon(Icons.person_rounded, color: _accent, size: 22);
+      return DashboardInitials(Session.instance.displayName);
     }
   }
+}
+
+class AssessmentSummary extends StatelessWidget {
+  const AssessmentSummary({
+    super.key,
+    required this.name,
+    required this.patientId,
+    required this.clinician,
+    required this.risk,
+  });
+  final String name, patientId, clinician, risk;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        name,
+        style: TextStyle(
+          color: context.palette.ink,
+          fontSize: 16,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      const SizedBox(height: 4),
+      Wrap(
+        spacing: 10,
+        runSpacing: 2,
+        children: [
+          Text(
+            'ID: $patientId',
+            style: TextStyle(color: context.palette.secondary, fontSize: 13),
+          ),
+          Text(
+            clinician.toLowerCase().startsWith('dr.')
+                ? clinician
+                : 'Dr. $clinician',
+            style: TextStyle(color: context.palette.secondary, fontSize: 13),
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      RiskLabel(risk),
+    ],
+  );
 }

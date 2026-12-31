@@ -1,3 +1,7 @@
+import '../app_info.dart';
+import '../design.dart';
+import '../appearance.dart';
+import 'clinical_switch.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../db/local_db.dart';
@@ -11,25 +15,16 @@ class WebSettingsPage extends StatefulWidget {
 }
 
 class _WebSettingsPageState extends State<WebSettingsPage> {
-  static const Color _bg      = Color(0xFFFAF7F4);
-  static const Color _surface = Color(0xFFFFFFFF);
-  static const Color _maroon  = Color(0xFF7B1E3A);
-  static const Color _accent  = Color(0xFFC9A84C);
-  static const Color _muted   = Color(0xFF9E8A8F);
-  static const Color _border  = Color(0xFFE8DDD8);
-  static const Color _text    = Color(0xFF1E0A10);
-  static const Color _red     = Color(0xFFC62828);
 
   bool _notifHigh   = true;
   bool _autoRefresh = false;
   bool _compactView = false;
-  String _aiMode    = 'Standard';
   String _dept = 'Oral Medicine & Radiology';
   final _facilityController = TextEditingController();
   
   bool _requireConsent = false;
   bool _academicSharing = false;
-  double _cacheSize = 24.5;
+  double get _cacheSize => PaintingBinding.instance.imageCache.currentSizeBytes / (1024 * 1024);
   int? _pingLatency;
 
   @override
@@ -47,11 +42,11 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
   Future<void> _loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
     final latency = await LocalDb.instance.pingServer();
+    if (!mounted) return;
     setState(() {
       _notifHigh = prefs.getBool('pref_notif_high') ?? true;
       _autoRefresh = prefs.getBool('pref_auto_refresh') ?? false;
       _compactView = prefs.getBool('pref_compact_view') ?? false;
-      _aiMode = prefs.getString('pref_ai_mode') ?? 'Standard';
       _dept = prefs.getString('pref_dept') ?? 'Oral Medicine & Radiology';
       _facilityController.text = prefs.getString('pref_facility_id') ?? 'SVDC-MAIN';
       _requireConsent = prefs.getBool('pref_require_consent') ?? false;
@@ -71,70 +66,70 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
 
   void _logout() {
     Session.instance.clear();
-    Navigator.pushReplacementNamed(context, '/login');
+    Navigator.pushNamedAndRemoveUntil(context, '/login', (_) => false);
   }
 
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(40.0),
+      padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 720 ? 14 : 32),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Header
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, runSpacing: 8,
             children: [
-              const Column(
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     'System Settings',
-                    style: TextStyle(color: _text, fontSize: 32, fontWeight: FontWeight.bold, letterSpacing: 0.5),
+                    style: context.palette.header,
                   ),
-                  SizedBox(height: 4),
-                  Text(
-                    'Configure clinical preferences, diagnostics, facility IDs, and browser cache.',
-                    style: TextStyle(color: _muted, fontSize: 14.5),
-                  ),
+
                 ],
               ),
               ElevatedButton.icon(
                 onPressed: _logout,
                 icon: const Icon(Icons.logout_rounded, color: Colors.white, size: 18),
-                label: const Text('LOG OUT', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                label: const Text('Sign out', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: _red,
+                  backgroundColor: Sentry.high,
                   padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 40),
+          const SizedBox(height: 26),
 
           // Responsive Double Column Layout
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Left Column
+          ClinicalColumns(
+              minWidth: 900,
+              children: [
+                // Left Column
               Expanded(
                 child: Column(
                   children: [
+                    const AppearanceSetting(),
+                    const SizedBox(height: 20),
                     _buildClinicalOpsCard(),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 20),
                     _buildFacilityCard(),
                   ],
                 ),
               ),
-              const SizedBox(width: 28),
+              const SizedBox(width: 20),
               // Right Column
               Expanded(
                 child: Column(
                   children: [
                     _buildConsentSecurityCard(),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 20),
                     _buildSystemDiagCard(),
+                    const SizedBox(height: 14),
+                    const PolicyLinks(footer: true),
                   ],
                 ),
               ),
@@ -146,41 +141,38 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
   }
 
   Widget _buildClinicalOpsCard() {
+    final palette = context.palette;
     return Container(
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _border),
-      ),
+      padding: const EdgeInsets.all(20),
+      decoration: palette.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Clinical Operations', style: TextStyle(color: _text, fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 24),
+          const SectionLead('Case preferences', icon: Icons.tune_rounded),
+          const SizedBox(height: 20),
           _buildSwitchTile(
             'High-Risk Alerts',
-            'Notify immediately when high risk category is diagnosed.',
+            'Show high-risk cases in dashboard alerts.',
             _notifHigh,
             (val) {
               setState(() => _notifHigh = val);
               _saveSetting('pref_notif_high', val);
             },
           ),
-          const Divider(height: 24, color: _border),
+          Divider(height: 24, color: palette.line),
           _buildSwitchTile(
             'Auto-Refresh Lists',
-            'Periodically pull latest cases from PostgreSQL server.',
+            'Save a preference for refreshing the case list.',
             _autoRefresh,
             (val) {
               setState(() => _autoRefresh = val);
               _saveSetting('pref_auto_refresh', val);
             },
           ),
-          const Divider(height: 24, color: _border),
+          Divider(height: 24, color: palette.line),
           _buildSwitchTile(
             'Compact History View',
-            'Reduce row padding inside the patient history tab.',
+            'Use smaller rows in case history.',
             _compactView,
             (val) {
               setState(() => _compactView = val);
@@ -193,23 +185,20 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
   }
 
   Widget _buildFacilityCard() {
+    final palette = context.palette;
     return Container(
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _border),
-      ),
+      padding: const EdgeInsets.all(20),
+      decoration: palette.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Facility & Department', style: TextStyle(color: _text, fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 24),
-          const Text('Registered Department', style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
+          const SectionLead('Facility & Department', icon: Icons.apartment_rounded),
+          const SizedBox(height: 20),
+          Text('Registered Department', style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: BoxDecoration(color: _bg, borderRadius: BorderRadius.circular(10), border: Border.all(color: _border)),
+            decoration: BoxDecoration(color: palette.field, borderRadius: Sentry.radius, border: Border.all(color: palette.line)),
             child: DropdownButtonHideUnderline(
               child: DropdownButton<String>(
                 value: const [
@@ -237,16 +226,16 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
             ),
           ),
           const SizedBox(height: 20),
-          const Text('Facility Identifier', style: TextStyle(color: _text, fontSize: 13, fontWeight: FontWeight.bold)),
+          Text('Facility Identifier', style: TextStyle(color: palette.ink, fontSize: 13, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
           TextField(
             controller: _facilityController,
             style: const TextStyle(fontSize: 13.5),
             decoration: InputDecoration(
-              fillColor: _bg,
+              fillColor: palette.paper,
               filled: true,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _border)),
-              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _maroon)),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: palette.line)),
+              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: palette.brand)),
               contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             ),
             onChanged: (val) => _saveSetting('pref_facility_id', val),
@@ -258,30 +247,26 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
 
   Widget _buildConsentSecurityCard() {
     return Container(
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _border),
-      ),
+      padding: const EdgeInsets.all(20),
+      decoration: context.palette.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Patient Consent & Privacy', style: TextStyle(color: _text, fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 24),
+          const SectionLead('Patient Consent & Privacy', icon: Icons.verified_user_outlined),
+          const SizedBox(height: 20),
           _buildSwitchTile(
             'Enforce Digital Consent',
-            'Require signature affirmation from patients before visual uploads.',
+            'Show the checklist before patient photos and case submission.',
             _requireConsent,
             (val) {
               setState(() => _requireConsent = val);
               _saveSetting('pref_require_consent', val);
             },
           ),
-          const Divider(height: 24, color: _border),
+          Divider(height: 24, color: context.palette.line),
           _buildSwitchTile(
             'Academic Data Share',
-            'Anonymize case data for scientific researches automatically.',
+            'Preference only. Exports can contain patient identifiers.',
             _academicSharing,
             (val) {
               setState(() => _academicSharing = val);
@@ -294,56 +279,53 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
   }
 
   Widget _buildSystemDiagCard() {
-    final pingText = _pingLatency != null ? '${_pingLatency} ms' : 'Offline';
-    final pingColor = _pingLatency != null ? (_pingLatency! < 150 ? Colors.green : Colors.orange) : Colors.red;
+    final palette = context.palette;
+    final pingText = _pingLatency != null ? '$_pingLatency ms' : 'Offline';
+    final pingColor = _pingLatency != null ? (_pingLatency! < 150 ? palette.low : palette.intermediate) : palette.high;
 
     return Container(
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _border),
-      ),
+      padding: const EdgeInsets.all(20),
+      decoration: palette.panel,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('System Diagnostics', style: TextStyle(color: _text, fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 24),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          const SectionLead('System Diagnostics', icon: Icons.monitor_heart_outlined),
+          const SizedBox(height: 20),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, runSpacing: 8,
             children: [
-              const Column(
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Browser Local Cache', style: TextStyle(color: _text, fontSize: 14, fontWeight: FontWeight.bold)),
+                  Text('Image cache', style: TextStyle(color: palette.ink, fontSize: 14, fontWeight: FontWeight.bold)),
                   SizedBox(height: 4),
-                  Text('Clear cached case descriptions & assets.', style: TextStyle(color: _muted, fontSize: 12)),
+                  Text('Remove unused images from memory.', style: TextStyle(color: palette.secondary, fontSize: 12)),
                 ],
               ),
               OutlinedButton(
                 onPressed: () {
-                  setState(() => _cacheSize = 0.0);
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cache cleared successfully!')));
+                  setState(PaintingBinding.instance.imageCache.clear);
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cleared unused images from memory.')));
                 },
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: _maroon,
-                  side: const BorderSide(color: _border),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  foregroundColor: palette.brand,
+                  side: BorderSide(color: palette.line),
+                  shape: const RoundedRectangleBorder(borderRadius: Sentry.radius),
                 ),
-                child: Text('CLEAR (${_cacheSize.toStringAsFixed(1)} MB)'),
+                child: Text('Clear (${_cacheSize.toStringAsFixed(1)} MB)'),
               ),
             ],
           ),
-          const Divider(height: 24, color: _border),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Divider(height: 24, color: palette.line),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, runSpacing: 8,
             children: [
-              const Column(
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Server Node Health', style: TextStyle(color: _text, fontSize: 14, fontWeight: FontWeight.bold)),
+                  Text('Server response', style: TextStyle(color: palette.ink, fontSize: 14, fontWeight: FontWeight.bold)),
                   SizedBox(height: 4),
-                  Text('Active ping check to backend engine.', style: TextStyle(color: _muted, fontSize: 12)),
+                  Text('Last response time', style: TextStyle(color: palette.secondary, fontSize: 12)),
                 ],
               ),
               Text(pingText, style: TextStyle(color: pingColor, fontWeight: FontWeight.bold, fontSize: 14.5)),
@@ -355,21 +337,22 @@ class _WebSettingsPageState extends State<WebSettingsPage> {
   }
 
   Widget _buildSwitchTile(String title, String subtitle, bool val, ValueChanged<bool> onChanged) {
+    final palette = context.palette;
     return Row(
       children: [
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(title, style: const TextStyle(color: _text, fontSize: 14, fontWeight: FontWeight.bold)),
+              Text(title, style: TextStyle(color: palette.ink, fontSize: 14, fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
-              Text(subtitle, style: const TextStyle(color: _muted, fontSize: 12.5)),
+              Text(subtitle, style: TextStyle(color: palette.secondary, fontSize: 12.5)),
             ],
           ),
         ),
-        Switch.adaptive(
+        clinicalSwitch(context,
           value: val,
-          activeColor: _maroon,
+          tint: palette.brand,
           onChanged: onChanged,
         ),
       ],

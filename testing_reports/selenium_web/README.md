@@ -1,3 +1,5 @@
+**Current coverage** · Run `python run_tests.py` for one live startup smoke check. A working driver and target are required. The historical coverage descriptions and old execution spreadsheets below are scenario examples, not measured results.
+
 # Python Appium/Selenium Automated Testing Suite
 
 This directory contains the automated end-to-end (E2E) testing suite for the **PDD Web Application** translated and structured in **Python** using the **Page Object Model (POM)** pattern. It automatically compiles results into a styled Excel analysis report: `reports/Web_Test_Execution_Report.xlsx`.

@@ -1,3 +1,4 @@
+import os
 
 from sqlalchemy.orm import Session
 from database import SessionLocal
@@ -7,8 +8,8 @@ from auth import get_password_hash
 def reset_test_user():
     db = SessionLocal()
     try:
-        email = "san@gmail.com"
-        password = "Saveetha@123"
+        email = os.environ["TEST_EMAIL"]
+        password = os.environ["TEST_PASSWORD"]
         user = db.query(models.Clinician).filter(models.Clinician.email == email).first()
         if not user:
             user = models.Clinician(name="Test User", email=email, pass_hash=get_password_hash(password))
@@ -18,7 +19,6 @@ def reset_test_user():
             user.pass_hash = get_password_hash(password)
             print(f"Reset password for user: {email}")
         db.commit()
-        print(f"Login with: {email} / {password}")
     finally:
         db.close()
 

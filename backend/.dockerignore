@@ -1,0 +1,8 @@
+**/.env*
+*.db*
+static
+logs
+temp_uploads
+__pycache__
+tests
+*.log
