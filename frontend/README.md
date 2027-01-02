@@ -1,7 +1,7 @@
 # <p align="center">Saveetha Oral Sentry (Oral Ulcer AI)</p>
 
 <p align="center">
-  <strong>A Hybrid Decision Support Research Prototype for Oral Lesion Screening and Risk Stratification</strong>
+  <strong>A Hybrid Decision Support Research Prototype for Oral Lesion Screening and Risk Stratification.</strong>
 </p>
 
 <p align="center">
